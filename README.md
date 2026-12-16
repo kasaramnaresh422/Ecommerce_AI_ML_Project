@@ -19,7 +19,7 @@ Requires Python 3.10 or later.
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install .
 python app.py
 ```
 
