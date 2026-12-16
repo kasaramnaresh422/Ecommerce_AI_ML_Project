@@ -8,7 +8,7 @@ A locally runnable Flask storefront with product discovery, a SQLite-backed cart
 - Content/category and purchase-history recommendations, with popular products for visitors.
 - Mobile-number registration and login with salted password hashing.
 - Session cart, stock checks, demo checkout, and account-scoped purchase history.
-- Local AI/ML shopping chatbot using a Naive Bayes intent classifier for support questions and TF-IDF retrieval for catalog recommendations. Recent chat history is stored locally per browser session.
+- Local AI/ML shopping chatbot using a Naive Bayes intent classifier for support questions and TF-IDF retrieval for catalog recommendations. Recent chat history is available per browser session.
 - Product reviews classified as positive, neutral, or negative by a Multinomial Naive Bayes model trained on a small example corpus.
 - Sales trend forecast using least-squares linear regression over generated sample data.
 
@@ -26,6 +26,38 @@ python app.py
 Open <http://127.0.0.1:5000>. The SQLite database is created automatically under `instance/`.
 
 To use `python` instead of the Windows `py` launcher, substitute `python -m venv .venv` for the first command. Set a private `SECRET_KEY`, `COOKIE_SECURE=1`, and `DATABASE_PATH` environment variable before deploying beyond local development. Do not enable Flask debug mode on a public server.
+
+## Deploy to Cloudflare Workers
+
+The Cloudflare deployment runs Flask on Python Workers and stores application data in Cloudflare D1. It requires a Cloudflare account, Node.js, and `uv`.
+
+1. Install the Python Worker dependencies and prepare static and template assets:
+
+   ```powershell
+   uv sync
+   uv run python prepare_cloudflare_assets.py
+   ```
+
+2. Authenticate with Cloudflare and create the D1 database:
+
+   ```powershell
+   uv run pywrangler login
+   uv run pywrangler d1 create ecommerce-ai-ml-project
+   ```
+
+   Copy the returned database ID into `wrangler.jsonc` as `database_id`.
+
+3. Apply the schema and sample catalog data, set a private session secret, and deploy:
+
+   ```powershell
+   uv run pywrangler d1 migrations apply ecommerce-ai-ml-project --remote
+   uv run pywrangler secret put SECRET_KEY
+   uv run pywrangler deploy
+   ```
+
+   Generate a unique secret of at least 32 random bytes when prompted. Keep it private and reuse it for later deployments so existing sessions remain valid. The local `instance/ecommerce.sqlite` database is not uploaded; D1 starts with the sample catalog and sales history in the migration.
+
+For local Worker testing, run `uv run pywrangler dev` after preparing the assets. The configured D1 migrations are applied to Wrangler's local D1 database.
 
 ## Test
 

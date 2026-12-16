@@ -12,6 +12,7 @@ from flask import (
     abort,
     flash,
     g,
+    has_request_context,
     redirect,
     render_template,
     request,
@@ -19,6 +20,10 @@ from flask import (
     url_for,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
+
+
+class DatabaseIntegrityError(Exception):
+    pass
 
 
 PRODUCTS = [
@@ -194,6 +199,7 @@ def classify_support_intent(text):
 
 
 def create_app(test_config=None):
+    cloudflare_worker = bool(test_config and test_config.get("CLOUDFLARE_WORKER"))
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("SECRET_KEY") or os.urandom(32),
@@ -208,7 +214,8 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
-    init_db(app)
+    if not cloudflare_worker:
+        init_db(app)
 
     @app.teardown_appcontext
     def close_db(_error=None):
@@ -333,34 +340,44 @@ def create_app(test_config=None):
                 return render_template("checkout.html", items=items)
             db = get_db()
             try:
-                with db:
-                    total = sum(item["product"]["price"] * item["quantity"] for item in items)
-                    order_cursor = db.execute(
-                        """INSERT INTO orders (user_id, total, status, customer_name,
-                           delivery_address, created_at) VALUES (?, ?, 'Confirmed', ?, ?, ?)""",
-                        (
-                            get_current_user()["id"],
-                            total,
-                            name,
-                            address,
-                            datetime.now().strftime("%Y-%m-%d %H:%M"),
-                        ),
+                total = sum(item["product"]["price"] * item["quantity"] for item in items)
+                if hasattr(db, "place_order"):
+                    order_id = db.place_order(
+                        get_current_user()["id"],
+                        total,
+                        name,
+                        address,
+                        datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        items,
                     )
-                    order_id = order_cursor.lastrowid
-                    for item in items:
-                        product = item["product"]
-                        changed = db.execute(
-                            "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
-                            (item["quantity"], product["id"], item["quantity"]),
-                        ).rowcount
-                        if not changed:
-                            raise ValueError("An item is no longer available in that quantity.")
-                        db.execute(
-                            """INSERT INTO order_items
-                               (order_id, product_id, quantity, unit_price)
-                               VALUES (?, ?, ?, ?)""",
-                            (order_id, product["id"], item["quantity"], product["price"]),
+                else:
+                    with db:
+                        order_cursor = db.execute(
+                            """INSERT INTO orders (user_id, total, status, customer_name,
+                               delivery_address, created_at) VALUES (?, ?, 'Confirmed', ?, ?, ?)""",
+                            (
+                                get_current_user()["id"],
+                                total,
+                                name,
+                                address,
+                                datetime.now().strftime("%Y-%m-%d %H:%M"),
+                            ),
                         )
+                        order_id = order_cursor.lastrowid
+                        for item in items:
+                            product = item["product"]
+                            changed = db.execute(
+                                "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
+                                (item["quantity"], product["id"], item["quantity"]),
+                            ).rowcount
+                            if not changed:
+                                raise ValueError("An item is no longer available in that quantity.")
+                            db.execute(
+                                """INSERT INTO order_items
+                                   (order_id, product_id, quantity, unit_price)
+                                   VALUES (?, ?, ?, ?)""",
+                                (order_id, product["id"], item["quantity"], product["price"]),
+                            )
             except ValueError as error:
                 flash(str(error), "error")
                 return redirect(url_for("cart"))
@@ -417,7 +434,7 @@ def create_app(test_config=None):
                         session["cart"] = cart
                     session["user_id"] = cursor.lastrowid
                     return redirect(url_for("index"))
-                except sqlite3.IntegrityError:
+                except (sqlite3.IntegrityError, DatabaseIntegrityError):
                     flash("That phone number already has an account. Please log in.", "error")
         return render_template("register.html")
 
@@ -535,9 +552,15 @@ def normalize_phone(phone):
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(current_app_config_database())
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        worker_env = request.environ.get("workers.env") if has_request_context() else None
+        if worker_env is not None:
+            from cloudflare_d1 import D1Database
+
+            g.db = D1Database(worker_env.DB)
+        else:
+            g.db = sqlite3.connect(current_app_config_database())
+            g.db.row_factory = sqlite3.Row
+            g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
 
 
@@ -797,18 +820,15 @@ def answer_support_question(message):
                 )
         return "Sign in and open Order history to see your order status. Demo orders are confirmed immediately."
     if intent == "returns":
-        return "For this demo, returns are not processed automatically. Please leave your order number and request; this support inbox is stored locally."
+        return "For this demo, returns are not processed automatically. Please leave your order number and request; this is saved in the demo support inbox."
     if intent == "checkout":
         return "Checkout is a demonstration only. It records an order but does not collect payment or card details."
     matches = search_products(message)[:3]
     if matches:
         names = ", ".join(product["name"] for product in matches)
         return f"These catalog items may help: {names}. Use search or open a product page for details."
-    return "I couldn't find a catalog answer for that. Leave your question here and it will be saved in the local demo support inbox."
-
-
-app = create_app()
+    return "I couldn't find a catalog answer for that. Leave your question here and it will be saved in the demo support inbox."
 
 
 if __name__ == "__main__":
-    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")
+    create_app().run(debug=os.environ.get("FLASK_DEBUG") == "1")
