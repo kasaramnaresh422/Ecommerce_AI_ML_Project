@@ -1,6 +1,8 @@
+import hmac
 import math
 import os
 import re
+import secrets
 import sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -206,7 +208,8 @@ def create_app(test_config=None):
         static_folder=None if cloudflare_worker else "static",
     )
     app.config.from_mapping(
-        SECRET_KEY=os.environ.get("SECRET_KEY") or os.urandom(32),
+        SECRET_KEY=os.environ.get("SECRET_KEY")
+        or (None if cloudflare_worker else os.urandom(32)),
         DATABASE=os.environ.get(
             "DATABASE_PATH", str(Path(app.instance_path) / "ecommerce.sqlite")
         ),
@@ -229,324 +232,34 @@ def create_app(test_config=None):
 
     @app.context_processor
     def template_helpers():
-        return {"current_user": get_current_user(), "money": lambda value: f"${value:,.2f}"}
+        return {
+            "current_user": get_current_user(),
+            "money": lambda value: f"${value:,.2f}",
+            "csrf_token": csrf_token,
+        }
 
-    @app.get("/")
-    def index():
-        query = request.args.get("q", "").strip()
-        products = search_products(query) if query else get_products()
-        recommendations = recommend_products(
-            get_current_user()["id"] if get_current_user() else None, limit=4
-        )
-        return render_template(
-            "index.html",
-            products=products,
-            recommendations=recommendations,
-            query=query,
-        )
+    @app.before_request
+    def protect_from_csrf():
+        if request.method == "POST" and not valid_csrf_token(
+            request.form.get("csrf_token", "")
+        ):
+            abort(400, description="Missing or invalid CSRF token.")
 
-    @app.get("/search")
-    def search():
-        query = request.args.get("q", "").strip()
-        return redirect(url_for("index", q=query))
-
-    @app.get("/product/<int:product_id>")
-    def product_detail(product_id):
-        product = get_product(product_id)
-        if product is None:
-            abort(404)
-        reviews = get_db().execute(
-            """SELECT reviews.*, users.phone FROM reviews
-               LEFT JOIN users ON users.id = reviews.user_id
-               WHERE product_id = ? ORDER BY reviews.id DESC""",
-            (product_id,),
-        ).fetchall()
-        related = recommend_products(
-            get_current_user()["id"] if get_current_user() else None,
-            limit=4,
-            exclude_ids={product_id},
-            category=product["category"],
-        )
-        return render_template(
-            "product.html", product=product, reviews=reviews, related=related
-        )
-
-    @app.post("/cart/add/<int:product_id>")
-    def add_to_cart(product_id):
-        product = get_product(product_id)
-        if product is None:
-            abort(404)
-        try:
-            quantity = int(request.form.get("quantity", 1))
-        except ValueError:
-            quantity = 0
-        cart = session.get("cart", {})
-        current_quantity = int(cart.get(str(product_id), 0))
-        if quantity < 1 or current_quantity + quantity > product["stock"]:
-            flash("Choose a valid quantity that is available in stock.", "error")
-        else:
-            cart[str(product_id)] = current_quantity + quantity
-            session["cart"] = cart
-            flash(f"{product['name']} added to your cart.", "success")
-        return redirect(url_for("product_detail", product_id=product_id))
-
-    @app.get("/cart")
-    def cart():
-        return render_template("cart.html", items=get_cart_items())
-
-    @app.post("/cart/update")
-    def update_cart():
-        cart = {}
-        invalid_quantity = False
-        for key, value in request.form.items():
-            if not key.startswith("quantity_"):
-                continue
-            try:
-                product_id = int(key.removeprefix("quantity_"))
-                quantity = int(value)
-            except ValueError:
-                invalid_quantity = True
-                continue
-            product = get_product(product_id)
-            if quantity == 0:
-                continue
-            if product and 0 < quantity <= product["stock"]:
-                cart[str(product_id)] = quantity
-            else:
-                invalid_quantity = True
-        session["cart"] = cart
-        if invalid_quantity:
-            flash("Some cart quantities were invalid or unavailable; those items were removed.", "error")
-        else:
-            flash("Your cart has been updated.", "success")
-        return redirect(url_for("cart"))
-
-    @app.post("/cart/remove/<int:product_id>")
-    def remove_from_cart(product_id):
-        cart = session.get("cart", {})
-        cart.pop(str(product_id), None)
-        session["cart"] = cart
-        flash("Item removed from your cart.", "success")
-        return redirect(url_for("cart"))
-
-    @app.route("/checkout", methods=["GET", "POST"])
-    @login_required
-    def checkout():
-        items = get_cart_items()
-        if not items:
-            flash("Add an item to your cart before checking out.", "error")
-            return redirect(url_for("cart"))
-        if request.method == "POST":
-            name = request.form.get("name", "").strip()
-            address = request.form.get("address", "").strip()
-            if not name or len(name) > 100 or not address or len(address) > 300:
-                flash("Enter a valid name and delivery address.", "error")
-                return render_template("checkout.html", items=items)
-            db = get_db()
-            try:
-                total = sum(item["product"]["price"] * item["quantity"] for item in items)
-                if hasattr(db, "place_order"):
-                    order_id = db.place_order(
-                        get_current_user()["id"],
-                        total,
-                        name,
-                        address,
-                        datetime.now().strftime("%Y-%m-%d %H:%M"),
-                        items,
-                    )
-                else:
-                    with db:
-                        order_cursor = db.execute(
-                            """INSERT INTO orders (user_id, total, status, customer_name,
-                               delivery_address, created_at) VALUES (?, ?, 'Confirmed', ?, ?, ?)""",
-                            (
-                                get_current_user()["id"],
-                                total,
-                                name,
-                                address,
-                                datetime.now().strftime("%Y-%m-%d %H:%M"),
-                            ),
-                        )
-                        order_id = order_cursor.lastrowid
-                        for item in items:
-                            product = item["product"]
-                            changed = db.execute(
-                                "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
-                                (item["quantity"], product["id"], item["quantity"]),
-                            ).rowcount
-                            if not changed:
-                                raise ValueError("An item is no longer available in that quantity.")
-                            db.execute(
-                                """INSERT INTO order_items
-                                   (order_id, product_id, quantity, unit_price)
-                                   VALUES (?, ?, ?, ?)""",
-                                (order_id, product["id"], item["quantity"], product["price"]),
-                            )
-            except ValueError as error:
-                flash(str(error), "error")
-                return redirect(url_for("cart"))
-            session["cart"] = {}
-            flash("Demo order placed. No payment was collected.", "success")
-            return redirect(url_for("order_detail", order_id=order_id))
-        return render_template("checkout.html", items=items)
-
-    @app.get("/orders")
-    @login_required
-    def orders():
-        rows = get_db().execute(
-            "SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC",
-            (get_current_user()["id"],),
-        ).fetchall()
-        return render_template("orders.html", orders=rows)
-
-    @app.get("/orders/<int:order_id>")
-    @login_required
-    def order_detail(order_id):
-        order = get_db().execute(
-            "SELECT * FROM orders WHERE id = ? AND user_id = ?",
-            (order_id, get_current_user()["id"]),
-        ).fetchone()
-        if order is None:
-            abort(404)
-        items = get_db().execute(
-            """SELECT order_items.*, products.name FROM order_items
-               JOIN products ON products.id = order_items.product_id
-               WHERE order_id = ?""",
-            (order_id,),
-        ).fetchall()
-        return render_template("order_detail.html", order=order, items=items)
-
-    @app.route("/register", methods=["GET", "POST"])
-    def register():
-        if request.method == "POST":
-            phone = normalize_phone(request.form.get("phone", ""))
-            password = request.form.get("password", "")
-            if not re.fullmatch(r"\+?[0-9]{10,15}", phone):
-                flash("Enter a valid phone number, including country code if needed.", "error")
-            elif len(password) < 8 or len(password) > 128:
-                flash("Password must contain between 8 and 128 characters.", "error")
-            else:
-                try:
-                    cursor = get_db().execute(
-                        "INSERT INTO users (phone, password_hash) VALUES (?, ?)",
-                        (phone, generate_password_hash(password)),
-                    )
-                    get_db().commit()
-                    cart = session.get("cart", {})
-                    session.clear()
-                    if cart:
-                        session["cart"] = cart
-                    session["user_id"] = cursor.lastrowid
-                    return redirect(url_for("index"))
-                except (sqlite3.IntegrityError, DatabaseIntegrityError):
-                    flash("That phone number already has an account. Please log in.", "error")
-        return render_template("register.html")
-
-    @app.route("/login", methods=["GET", "POST"])
-    def login():
-        if request.method == "POST":
-            phone = normalize_phone(request.form.get("phone", ""))
-            user = get_db().execute(
-                "SELECT * FROM users WHERE phone = ?", (phone,)
-            ).fetchone()
-            password = request.form.get("password", "")
-            if (
-                user
-                and len(password) <= 128
-                and check_password_hash(user["password_hash"], password)
-            ):
-                cart = session.get("cart", {})
-                session.clear()
-                if cart:
-                    session["cart"] = cart
-                session["user_id"] = user["id"]
-                return redirect(url_for("index"))
-            flash("Phone number or password was not recognized.", "error")
-        return render_template("login.html")
-
-    @app.post("/logout")
-    def logout():
-        session.clear()
-        flash("You are logged out.", "success")
-        return redirect(url_for("index"))
-
-    @app.post("/product/<int:product_id>/review")
-    @login_required
-    def add_review(product_id):
-        product = get_product(product_id)
-        if product is None:
-            abort(404)
-        text = request.form.get("review", "").strip()
-        try:
-            rating = int(request.form.get("rating", 0))
-        except ValueError:
-            rating = 0
-        if not text or len(text) > 1000 or rating not in range(1, 6):
-            flash("Add a review under 1,000 characters and choose a 1-5 star rating.", "error")
-        else:
-            sentiment = classify_sentiment(text)
-            get_db().execute(
-                """INSERT INTO reviews (user_id, product_id, rating, review_text, sentiment)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (get_current_user()["id"], product_id, rating, text, sentiment),
-            )
-            get_db().commit()
-            flash(f"Review saved. The local model classified it as {sentiment}.", "success")
-        return redirect(url_for("product_detail", product_id=product_id))
-
-    @app.route("/support", methods=["GET", "POST"])
-    def support():
-        message = ""
-        if request.method == "POST":
-            message = request.form.get("message", "").strip()
-            if not message or len(message) > 1000:
-                flash("Enter a support message under 1,000 characters.", "error")
-            else:
-                response = answer_support_question(message)
-                user = get_current_user()
-                session.setdefault("_support_id", os.urandom(12).hex())
-                get_db().execute(
-                    """INSERT INTO support_messages (user_id, session_id, message,
-                       response, created_at) VALUES (?, ?, ?, ?, ?)""",
-                    (
-                        user["id"] if user else None,
-                        session.get("_support_id", ""),
-                        message,
-                        response,
-                        datetime.now().strftime("%Y-%m-%d %H:%M"),
-                    ),
-                )
-                get_db().commit()
-        session.setdefault("_support_id", os.urandom(12).hex())
-        conversation = get_db().execute(
-            """SELECT message, response, created_at FROM support_messages
-               WHERE session_id = ? ORDER BY id DESC LIMIT 10""",
-            (session["_support_id"],),
-        ).fetchall()
-        return render_template(
-            "support.html",
-            conversation=list(reversed(conversation)),
-            message=message,
-        )
-
-    @app.get("/insights")
-    @login_required
-    def insights():
-        history = get_db().execute(
-            "SELECT month, revenue FROM sales_history ORDER BY month"
-        ).fetchall()
-        forecast = forecast_sales([row["revenue"] for row in history])
-        sentiment_counts = get_db().execute(
-            "SELECT sentiment, COUNT(*) AS count FROM reviews GROUP BY sentiment"
-        ).fetchall()
-        return render_template(
-            "insights.html",
-            history=history,
-            forecast=forecast,
-            sentiment_counts={row["sentiment"]: row["count"] for row in sentiment_counts},
-        )
-
+    register_routes(app)
     return app
+
+
+def csrf_token():
+    token = session.get("_csrf_token")
+    if token is None:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+def valid_csrf_token(token):
+    expected = session.get("_csrf_token")
+    return bool(expected and token and hmac.compare_digest(expected, token))
 
 
 def normalize_phone(phone):
@@ -673,6 +386,328 @@ def login_required(view):
         return view(*args, **kwargs)
 
     return wrapped
+
+
+def index():
+    query = request.args.get("q", "").strip()
+    products = search_products(query) if query else get_products()
+    recommendations = recommend_products(
+        get_current_user()["id"] if get_current_user() else None, limit=4
+    )
+    return render_template(
+        "index.html",
+        products=products,
+        recommendations=recommendations,
+        query=query,
+    )
+
+def search():
+    query = request.args.get("q", "").strip()
+    return redirect(url_for("index", q=query))
+
+def product_detail(product_id):
+    product = get_product(product_id)
+    if product is None:
+        abort(404)
+    reviews = get_db().execute(
+        """SELECT reviews.*, users.phone FROM reviews
+           LEFT JOIN users ON users.id = reviews.user_id
+           WHERE product_id = ? ORDER BY reviews.id DESC""",
+        (product_id,),
+    ).fetchall()
+    related = recommend_products(
+        get_current_user()["id"] if get_current_user() else None,
+        limit=4,
+        exclude_ids={product_id},
+        category=product["category"],
+    )
+    return render_template(
+        "product.html", product=product, reviews=reviews, related=related
+    )
+
+def add_to_cart(product_id):
+    product = get_product(product_id)
+    if product is None:
+        abort(404)
+    try:
+        quantity = int(request.form.get("quantity", 1))
+    except ValueError:
+        quantity = 0
+    cart = session.get("cart", {})
+    current_quantity = int(cart.get(str(product_id), 0))
+    if quantity < 1 or current_quantity + quantity > product["stock"]:
+        flash("Choose a valid quantity that is available in stock.", "error")
+    else:
+        cart[str(product_id)] = current_quantity + quantity
+        session["cart"] = cart
+        flash(f"{product['name']} added to your cart.", "success")
+    return redirect(url_for("product_detail", product_id=product_id))
+
+def cart():
+    return render_template("cart.html", items=get_cart_items())
+
+def update_cart():
+    cart = {}
+    invalid_quantity = False
+    for key, value in request.form.items():
+        if not key.startswith("quantity_"):
+            continue
+        try:
+            product_id = int(key.removeprefix("quantity_"))
+            quantity = int(value)
+        except ValueError:
+            invalid_quantity = True
+            continue
+        product = get_product(product_id)
+        if quantity == 0:
+            continue
+        if product and 0 < quantity <= product["stock"]:
+            cart[str(product_id)] = quantity
+        else:
+            invalid_quantity = True
+    session["cart"] = cart
+    if invalid_quantity:
+        flash("Some cart quantities were invalid or unavailable; those items were removed.", "error")
+    else:
+        flash("Your cart has been updated.", "success")
+    return redirect(url_for("cart"))
+
+def remove_from_cart(product_id):
+    cart = session.get("cart", {})
+    cart.pop(str(product_id), None)
+    session["cart"] = cart
+    flash("Item removed from your cart.", "success")
+    return redirect(url_for("cart"))
+
+@login_required
+def checkout():
+    items = get_cart_items()
+    if not items:
+        flash("Add an item to your cart before checking out.", "error")
+        return redirect(url_for("cart"))
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        address = request.form.get("address", "").strip()
+        if not name or len(name) > 100 or not address or len(address) > 300:
+            flash("Enter a valid name and delivery address.", "error")
+            return render_template("checkout.html", items=items)
+        db = get_db()
+        try:
+            total = sum(item["product"]["price"] * item["quantity"] for item in items)
+            if hasattr(db, "place_order"):
+                order_id = db.place_order(
+                    get_current_user()["id"],
+                    total,
+                    name,
+                    address,
+                    datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    items,
+                )
+            else:
+                with db:
+                    order_cursor = db.execute(
+                        """INSERT INTO orders (user_id, total, status, customer_name,
+                           delivery_address, created_at) VALUES (?, ?, 'Confirmed', ?, ?, ?)""",
+                        (
+                            get_current_user()["id"],
+                            total,
+                            name,
+                            address,
+                            datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        ),
+                    )
+                    order_id = order_cursor.lastrowid
+                    for item in items:
+                        product = item["product"]
+                        changed = db.execute(
+                            "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
+                            (item["quantity"], product["id"], item["quantity"]),
+                        ).rowcount
+                        if not changed:
+                            raise ValueError("An item is no longer available in that quantity.")
+                        db.execute(
+                            """INSERT INTO order_items
+                               (order_id, product_id, quantity, unit_price)
+                               VALUES (?, ?, ?, ?)""",
+                            (order_id, product["id"], item["quantity"], product["price"]),
+                        )
+        except ValueError as error:
+            flash(str(error), "error")
+            return redirect(url_for("cart"))
+        session["cart"] = {}
+        flash("Demo order placed. No payment was collected.", "success")
+        return redirect(url_for("order_detail", order_id=order_id))
+    return render_template("checkout.html", items=items)
+
+@login_required
+def orders():
+    rows = get_db().execute(
+        "SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC",
+        (get_current_user()["id"],),
+    ).fetchall()
+    return render_template("orders.html", orders=rows)
+
+@login_required
+def order_detail(order_id):
+    order = get_db().execute(
+        "SELECT * FROM orders WHERE id = ? AND user_id = ?",
+        (order_id, get_current_user()["id"]),
+    ).fetchone()
+    if order is None:
+        abort(404)
+    items = get_db().execute(
+        """SELECT order_items.*, products.name FROM order_items
+           JOIN products ON products.id = order_items.product_id
+           WHERE order_id = ?""",
+        (order_id,),
+    ).fetchall()
+    return render_template("order_detail.html", order=order, items=items)
+
+def register():
+    if request.method == "POST":
+        phone = normalize_phone(request.form.get("phone", ""))
+        password = request.form.get("password", "")
+        if not re.fullmatch(r"\+?\d{10,15}", phone, flags=re.ASCII):
+            flash("Enter a valid phone number, including country code if needed.", "error")
+        elif len(password) < 8 or len(password) > 128:
+            flash("Password must contain between 8 and 128 characters.", "error")
+        else:
+            try:
+                cursor = get_db().execute(
+                    "INSERT INTO users (phone, password_hash) VALUES (?, ?)",
+                    (phone, generate_password_hash(password)),
+                )
+                get_db().commit()
+                cart = session.get("cart", {})
+                session.clear()
+                if cart:
+                    session["cart"] = cart
+                session["user_id"] = cursor.lastrowid
+                return redirect(url_for("index"))
+            except (sqlite3.IntegrityError, DatabaseIntegrityError):
+                flash("That phone number already has an account. Please log in.", "error")
+    return render_template("register.html")
+
+def login():
+    if request.method == "POST":
+        phone = normalize_phone(request.form.get("phone", ""))
+        user = get_db().execute(
+            "SELECT * FROM users WHERE phone = ?", (phone,)
+        ).fetchone()
+        password = request.form.get("password", "")
+        if (
+            user
+            and len(password) <= 128
+            and check_password_hash(user["password_hash"], password)
+        ):
+            cart = session.get("cart", {})
+            session.clear()
+            if cart:
+                session["cart"] = cart
+            session["user_id"] = user["id"]
+            return redirect(url_for("index"))
+        flash("Phone number or password was not recognized.", "error")
+    return render_template("login.html")
+
+def logout():
+    session.clear()
+    flash("You are logged out.", "success")
+    return redirect(url_for("index"))
+
+@login_required
+def add_review(product_id):
+    product = get_product(product_id)
+    if product is None:
+        abort(404)
+    text = request.form.get("review", "").strip()
+    try:
+        rating = int(request.form.get("rating", 0))
+    except ValueError:
+        rating = 0
+    if not text or len(text) > 1000 or rating not in range(1, 6):
+        flash("Add a review under 1,000 characters and choose a 1-5 star rating.", "error")
+    else:
+        sentiment = classify_sentiment(text)
+        get_db().execute(
+            """INSERT INTO reviews (user_id, product_id, rating, review_text, sentiment)
+               VALUES (?, ?, ?, ?, ?)""",
+            (get_current_user()["id"], product_id, rating, text, sentiment),
+        )
+        get_db().commit()
+        flash(f"Review saved. The local model classified it as {sentiment}.", "success")
+    return redirect(url_for("product_detail", product_id=product_id))
+
+def support():
+    message = ""
+    if request.method == "POST":
+        message = request.form.get("message", "").strip()
+        if not message or len(message) > 1000:
+            flash("Enter a support message under 1,000 characters.", "error")
+        else:
+            response = answer_support_question(message)
+            user = get_current_user()
+            session.setdefault("_support_id", os.urandom(12).hex())
+            get_db().execute(
+                """INSERT INTO support_messages (user_id, session_id, message,
+                   response, created_at) VALUES (?, ?, ?, ?, ?)""",
+                (
+                    user["id"] if user else None,
+                    session.get("_support_id", ""),
+                    message,
+                    response,
+                    datetime.now().strftime("%Y-%m-%d %H:%M"),
+                ),
+            )
+            get_db().commit()
+    session.setdefault("_support_id", os.urandom(12).hex())
+    conversation = get_db().execute(
+        """SELECT message, response, created_at FROM support_messages
+           WHERE session_id = ? ORDER BY id DESC LIMIT 10""",
+        (session["_support_id"],),
+    ).fetchall()
+    return render_template(
+        "support.html",
+        conversation=list(reversed(conversation)),
+        message=message,
+    )
+
+@login_required
+def insights():
+    history = get_db().execute(
+        "SELECT month, revenue FROM sales_history ORDER BY month"
+    ).fetchall()
+    forecast = forecast_sales([row["revenue"] for row in history])
+    sentiment_counts = get_db().execute(
+        "SELECT sentiment, COUNT(*) AS count FROM reviews GROUP BY sentiment"
+    ).fetchall()
+    return render_template(
+        "insights.html",
+        history=history,
+        forecast=forecast,
+        sentiment_counts={row["sentiment"]: row["count"] for row in sentiment_counts},
+    )
+
+def register_routes(app):
+    routes = (
+        ("/", "index", index, ("GET",)),
+        ("/search", "search", search, ("GET",)),
+        ("/product/<int:product_id>", "product_detail", product_detail, ("GET",)),
+        ("/cart/add/<int:product_id>", "add_to_cart", add_to_cart, ("POST",)),
+        ("/cart", "cart", cart, ("GET",)),
+        ("/cart/update", "update_cart", update_cart, ("POST",)),
+        ("/cart/remove/<int:product_id>", "remove_from_cart", remove_from_cart, ("POST",)),
+        ("/checkout", "checkout", checkout, ("GET", "POST")),
+        ("/orders", "orders", orders, ("GET",)),
+        ("/orders/<int:order_id>", "order_detail", order_detail, ("GET",)),
+        ("/register", "register", register, ("GET", "POST")),
+        ("/login", "login", login, ("GET", "POST")),
+        ("/logout", "logout", logout, ("POST",)),
+        ("/product/<int:product_id>/review", "add_review", add_review, ("POST",)),
+        ("/support", "support", support, ("GET", "POST")),
+        ("/insights", "insights", insights, ("GET",)),
+    )
+    for rule, endpoint, view, methods in routes:
+        app.add_url_rule(rule, endpoint, view, methods=methods)
 
 
 def get_product(product_id):

@@ -2,6 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app import DatabaseIntegrityError, create_app
 from cloudflare_d1 import D1Database
@@ -41,12 +42,14 @@ class CloudflareDeploymentTests(unittest.TestCase):
     def test_worker_app_does_not_initialize_ephemeral_sqlite(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             database = Path(temp_dir) / "worker.sqlite"
-            create_app(
-                {
-                    "CLOUDFLARE_WORKER": True,
-                    "DATABASE": str(database),
-                }
-            )
+            with patch("app.os.urandom", side_effect=AssertionError("startup entropy")):
+                app = create_app(
+                    {
+                        "CLOUDFLARE_WORKER": True,
+                        "DATABASE": str(database),
+                    }
+                )
+            self.assertIsNone(app.config["SECRET_KEY"])
             self.assertFalse(database.exists())
 
     def test_d1_cursor_maps_rows_and_metadata(self):

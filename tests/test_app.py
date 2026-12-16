@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,11 +22,18 @@ class EcommerceAppTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def register(self):
-        return self.client.post(
-            "/register",
-            data={"phone": "+1 (555) 123-4567", "password": "correct-horse"},
+        return self.post(
+            "/register", {"phone": "+1 (555) 123-4567", "password": "correct-horse"},
             follow_redirects=True,
         )
+
+    def post(self, path, data=None, **kwargs):
+        response = self.client.get("/")
+        match = re.search(rb'name="csrf_token" value="([^"]+)"', response.data)
+        self.assertIsNotNone(match)
+        payload = dict(data or {})
+        payload["csrf_token"] = match.group(1).decode("ascii")
+        return self.client.post(path, data=payload, **kwargs)
 
     def test_homepage_and_related_term_search(self):
         response = self.client.get("/")
@@ -35,14 +43,14 @@ class EcommerceAppTests(unittest.TestCase):
         self.assertIn(b"AeroTune Wireless Headphones", results.data)
 
     def test_mobile_registration_cart_checkout_and_order_history(self):
-        add_response = self.client.post("/cart/add/1", data={"quantity": "2"})
+        add_response = self.post("/cart/add/1", {"quantity": "2"})
         self.assertEqual(add_response.status_code, 302)
         self.assertEqual(self.client.get("/checkout").status_code, 302)
         response = self.register()
         self.assertEqual(response.status_code, 200)
-        checkout_response = self.client.post(
+        checkout_response = self.post(
             "/checkout",
-            data={"name": "Demo Customer", "address": "123 Sample Street"},
+            {"name": "Demo Customer", "address": "123 Sample Street"},
             follow_redirects=True,
         )
         self.assertEqual(checkout_response.status_code, 200)
@@ -56,8 +64,8 @@ class EcommerceAppTests(unittest.TestCase):
             self.assertEqual(stock, 22)
 
     def test_cart_item_can_be_removed(self):
-        self.client.post("/cart/add/1", data={"quantity": "1"})
-        response = self.client.post("/cart/remove/1", follow_redirects=True)
+        self.post("/cart/add/1", {"quantity": "1"})
+        response = self.post("/cart/remove/1", follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Your cart is waiting", response.data)
 
@@ -74,9 +82,7 @@ class EcommerceAppTests(unittest.TestCase):
         self.assertEqual(classify_support_intent("hello"), "greeting")
         self.assertIsNone(classify_support_intent("what is the weather tomorrow"))
 
-        response = self.client.post(
-            "/support", data={"message": "Do you charge my card?"}
-        )
+        response = self.post("/support", {"message": "Do you charge my card?"})
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"does not collect payment", response.data)
         self.assertIn(b"Do you charge my card?", self.client.get("/support").data)
@@ -90,6 +96,20 @@ class EcommerceAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.register()
         self.assertEqual(self.client.get("/orders/999").status_code, 404)
+
+    def test_post_rejects_missing_and_invalid_csrf_tokens(self):
+        missing_token = self.client.post("/support", data={"message": "Hello"})
+        self.assertEqual(missing_token.status_code, 400)
+
+        response = self.client.get("/")
+        match = re.search(rb'name="csrf_token" value="([^"]+)"', response.data)
+        self.assertIsNotNone(match)
+        invalid_token = match.group(1).decode("ascii") + "invalid"
+        rejected = self.client.post(
+            "/support",
+            data={"message": "Hello", "csrf_token": invalid_token},
+        )
+        self.assertEqual(rejected.status_code, 400)
 
 
 if __name__ == "__main__":

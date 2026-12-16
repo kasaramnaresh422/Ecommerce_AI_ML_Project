@@ -23,6 +23,7 @@
       <p class="muted">This is an automated demo assistant, not a live human support channel. Questions are saved for this demo.</p>
     </aside>
     <form class="panel form-panel" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label for="message">How can we help?</label>
       <textarea id="message" name="message" maxlength="1000" required placeholder="Ask about a product, order, delivery, returns, or checkout...">{{ message }}</textarea>
       <button class="button button-dark" type="submit">Send message</button>

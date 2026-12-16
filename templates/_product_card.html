@@ -9,6 +9,7 @@
     <div class="product-card-bottom">
       <strong>{{ money(product.price) }}</strong>
       <form action="{{ url_for('add_to_cart', product_id=product.id) }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="quantity" value="1">
         <button class="button button-small" type="submit">Add</button>
       </form>

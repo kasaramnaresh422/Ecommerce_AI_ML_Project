@@ -11,6 +11,7 @@
       <p class="stock-note">{% if product.stock > 0 %}{{ product.stock }} in stock{% else %}Currently out of stock{% endif %}</p>
       {% if product.stock > 0 %}
       <form class="buy-form" action="{{ url_for('add_to_cart', product_id=product.id) }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="quantity">Quantity</label><input id="quantity" type="number" name="quantity" value="1" min="1" max="{{ product.stock }}">
         <button class="button button-dark" type="submit">Add to cart</button>
       </form>
@@ -22,6 +23,7 @@
     <div class="section-heading"><div><p class="eyebrow">Community notes</p><h2>Reviews & sentiment</h2></div><span class="muted">Local Naive Bayes demo</span></div>
     {% if current_user %}
     <form class="review-form panel" action="{{ url_for('add_review', product_id=product.id) }}" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h3>Share your experience</h3><label for="rating">Rating</label><select id="rating" name="rating" required><option value="">Choose a rating</option>{% for rating in range(5, 0, -1) %}<option value="{{ rating }}">{{ rating }} star{{ 's' if rating != 1 else '' }}</option>{% endfor %}</select>
       <label for="review">Your review</label><textarea id="review" name="review" maxlength="1000" required placeholder="What did you think?"></textarea><button class="button button-dark" type="submit">Post review</button>
     </form>

@@ -22,7 +22,7 @@
         <a href="{{ url_for('orders') }}">Orders</a>
         <a href="{{ url_for('insights') }}">AI insights</a>
         <span class="phone">{{ current_user.phone }}</span>
-        <form action="{{ url_for('logout') }}" method="post"><button class="nav-button" type="submit">Log out</button></form>
+        <form action="{{ url_for('logout') }}" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="nav-button" type="submit">Log out</button></form>
       {% else %}
         <a href="{{ url_for('login') }}">Log in</a>
       {% endif %}
