@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "ecommerce-ai-ml-project",
-      "database_id": "00000000000000000000000000000000",
+      "database_id": "4cb9f906-fbc1-41ad-a8e7-575106b60f65",
       "migrations_dir": "migrations"
     }
   ]

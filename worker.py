@@ -1,4 +1,4 @@
-from flask import abort, has_request_context, request
+from flask import Response, abort, has_request_context, request
 from flask.sessions import SecureCookieSessionInterface
 from itsdangerous import URLSafeTimedSerializer
 from jinja2 import BaseLoader, TemplateNotFound
@@ -48,6 +48,21 @@ app = create_app({"CLOUDFLARE_WORKER": True})
 app.jinja_loader = CloudflareTemplateLoader()
 app.session_interface = CloudflareSessionInterface()
 app.config["SESSION_COOKIE_SECURE"] = True
+
+
+@app.get("/static/<path:filename>", endpoint="static")
+def cloudflare_static_asset(filename):
+    if filename.startswith("/") or ".." in filename.split("/"):
+        abort(404)
+    assets = request.environ["workers.env"].ASSETS
+    response = run_sync(assets.fetch(f"https://assets.local/static/{filename}"))
+    if response.status != 200:
+        abort(response.status)
+    return Response(
+        run_sync(response.bytes()),
+        status=response.status,
+        headers=response.headers,
+    )
 
 
 @app.get("/templates/<path:template>")

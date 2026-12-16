@@ -200,7 +200,11 @@ def classify_support_intent(text):
 
 def create_app(test_config=None):
     cloudflare_worker = bool(test_config and test_config.get("CLOUDFLARE_WORKER"))
-    app = Flask(__name__, instance_relative_config=True)
+    app = Flask(
+        __name__,
+        instance_relative_config=True,
+        static_folder=None if cloudflare_worker else "static",
+    )
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("SECRET_KEY") or os.urandom(32),
         DATABASE=os.environ.get(
