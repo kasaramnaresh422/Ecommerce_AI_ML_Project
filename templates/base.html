@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Shop thoughtfully selected products with helpful AI-powered discovery.">
+  <title>{% block title %}ANIRESH Shop{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('index') }}">ANIRESH<span>.</span></a>
+    <form class="search-form" action="{{ url_for('search') }}" method="get">
+      <label class="sr-only" for="site-search">Search products</label>
+      <input id="site-search" type="search" name="q" value="{{ request.args.get('q', '') }}" placeholder="Try “wireless music”">
+      <button class="button button-dark" type="submit">Search</button>
+    </form>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a href="{{ url_for('index') }}#catalog">Products</a>
+      <a href="{{ url_for('support') }}">Help</a>
+      {% if current_user %}
+        <a href="{{ url_for('orders') }}">Orders</a>
+        <a href="{{ url_for('insights') }}">AI insights</a>
+        <span class="phone">{{ current_user.phone }}</span>
+        <form action="{{ url_for('logout') }}" method="post"><button class="nav-button" type="submit">Log out</button></form>
+      {% else %}
+        <a href="{{ url_for('login') }}">Log in</a>
+      {% endif %}
+      <a class="cart-link" href="{{ url_for('cart') }}">Cart</a>
+    </nav>
+  </header>
+  <main class="page-shell">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-list" role="status">
+          {% for category, message in messages %}
+            <p class="flash flash-{{ category }}">{{ message }}</p>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <span>ANIRESH Shop · A local ecommerce + AI/ML demo</span>
+    <span>Sample catalog · No real payment processing</span>
+  </footer>
+</body>
+</html>

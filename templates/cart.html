@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Your cart · ANIRESH{% endblock %}
+{% block content %}
+  <section class="page-heading"><p class="eyebrow">Your bag</p><h1>Shopping cart</h1></section>
+  {% if items %}
+    <form action="{{ url_for('update_cart') }}" method="post">
+      <div class="table-wrap"><table><thead><tr><th>Product</th><th>Price</th><th>Quantity</th><th>Subtotal</th><th>Remove</th></tr></thead><tbody>
+      {% for item in items %}<tr><td><a href="{{ url_for('product_detail', product_id=item.product.id) }}">{{ item.product.name }}</a><small>{{ item.product.category }}</small></td><td>{{ money(item.product.price) }}</td><td><input class="quantity-input" type="number" name="quantity_{{ item.product.id }}" min="0" max="{{ item.product.stock }}" value="{{ item.quantity }}" aria-label="Quantity of {{ item.product.name }}"></td><td>{{ money(item.subtotal) }}</td><td><button class="nav-button" type="submit" formaction="{{ url_for('remove_from_cart', product_id=item.product.id) }}" formmethod="post">Remove</button></td></tr>{% endfor %}
+      </tbody></table></div>
+      <div class="cart-summary"><button class="button button-outline" type="submit">Update cart</button><div><p>Total <strong>{{ money(items|sum(attribute='subtotal')) }}</strong></p><a class="button button-dark" href="{{ url_for('checkout') }}">Continue to checkout</a></div></div>
+    </form>
+  {% else %}
+    <div class="empty-state"><h2>Your cart is waiting for something good.</h2><p>Browse the collection and add a favorite.</p><a class="button button-dark" href="{{ url_for('index') }}">Browse products</a></div>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,17 @@
+<article class="product-card">
+  <a class="product-art art-{{ (product.id % 5) + 1 }}" href="{{ url_for('product_detail', product_id=product.id) }}">
+    <span>{{ product.category }}</span>
+    <strong>{{ product.name[:1] }}</strong>
+  </a>
+  <div class="product-card-body">
+    <p class="eyebrow">{{ product.category }}</p>
+    <h3><a href="{{ url_for('product_detail', product_id=product.id) }}">{{ product.name }}</a></h3>
+    <div class="product-card-bottom">
+      <strong>{{ money(product.price) }}</strong>
+      <form action="{{ url_for('add_to_cart', product_id=product.id) }}" method="post">
+        <input type="hidden" name="quantity" value="1">
+        <button class="button button-small" type="submit">Add</button>
+      </form>
+    </div>
+  </div>
+</article>

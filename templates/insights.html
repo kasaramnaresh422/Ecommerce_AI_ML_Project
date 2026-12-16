@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}AI & ML insights · ANIRESH{% endblock %}
+{% block content %}
+  <section class="page-heading"><p class="eyebrow">Behind the experience</p><h1>AI & ML insights</h1><p>Small, transparent models running locally on the sample store data.</p></section>
+  <div class="insight-grid">
+    <article class="panel insight-card"><p class="eyebrow">Product discovery</p><h2>TF-IDF + related terms</h2><p>Smart search ranks catalog descriptions with TF-IDF cosine similarity and a small synonym map. Recommendations combine purchase-category affinity and demo order popularity.</p><a href="{{ url_for('index') }}">Try product search →</a></article>
+    <article class="panel insight-card"><p class="eyebrow">Review understanding</p><h2>Naive Bayes sentiment</h2><p>Review text is classified as positive, neutral, or negative by a Multinomial Naive Bayes model trained on a small example corpus.</p><div class="sentiment-stats">{% for label in ['positive', 'neutral', 'negative'] %}<span class="sentiment sentiment-{{ label }}">{{ label }}: {{ sentiment_counts.get(label, 0) }}</span>{% endfor %}</div></article>
+    <article class="panel insight-card forecast-card"><p class="eyebrow">Sample sales data</p><h2>3-month revenue forecast</h2><p>A least-squares linear trend fitted to 12 months of generated sample revenue.</p><div class="forecast-values">{% for value in forecast %}<div><span>Month +{{ loop.index }}</span><strong>{{ money(value) }}</strong></div>{% endfor %}</div><small>Illustrative only. This is not a forecast based on your actual business data.</small></article>
+  </div>
+  <section class="section-block"><div class="section-heading"><div><p class="eyebrow">Training history</p><h2>Sample monthly revenue</h2></div></div><div class="table-wrap"><table><thead><tr><th>Month</th><th>Revenue</th></tr></thead><tbody>{% for row in history %}<tr><td>{{ row.month }}</td><td>{{ money(row.revenue) }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

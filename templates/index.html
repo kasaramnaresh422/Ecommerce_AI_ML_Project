@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Shop smarter · ANIRESH{% endblock %}
+{% block content %}
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">Good finds, thoughtfully picked</p>
+      <h1>Find your next<br><em>everyday favorite.</em></h1>
+      <p>Explore a curated collection with recommendations and smart product discovery built in.</p>
+      <a class="button button-dark" href="#catalog">Explore the collection <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="hero-art" aria-label="Featured product collection">
+      <div class="hero-orbit"></div><span class="hero-spark">✳</span>
+      <div class="hero-tag"><span>CURATED FOR YOU</span><strong>Better finds.<br>Less scrolling.</strong></div>
+    </div>
+  </section>
+  {% if recommendations %}
+  <section class="section-block">
+    <div class="section-heading"><div><p class="eyebrow">AI-assisted discovery</p><h2>{% if current_user %}Picked for you{% else %}Popular right now{% endif %}</h2></div><a href="{{ url_for('insights') if current_user else url_for('register') }}">How it works <span aria-hidden="true">→</span></a></div>
+    <div class="product-grid">
+      {% for product in recommendations %}{% include "_product_card.html" %}{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  <section class="section-block" id="catalog">
+    <div class="section-heading"><div><p class="eyebrow">The collection</p><h2>{% if query %}Results for “{{ query }}”{% else %}Browse all products{% endif %}</h2></div><span class="muted">{{ products|length }} products</span></div>
+    {% if products %}
+      <div class="product-grid">
+        {% for product in products %}{% include "_product_card.html" %}{% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state"><h3>No matching products yet</h3><p>Try a product type, category, or related phrase.</p><a href="{{ url_for('index') }}">See the full collection</a></div>
+    {% endif %}
+  </section>
+  <section class="feature-strip"><div><span>✦</span><strong>Smarter discovery</strong><p>Search that understands related product terms.</p></div><div><span>↗</span><strong>Made for you</strong><p>Recommendations adapt to your purchase history.</p></div><div><span>♡</span><strong>Here to help</strong><p>Ask the local shopping assistant any time.</p></div></section>
+{% endblock %}

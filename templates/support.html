@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Shopping support · ANIRESH{% endblock %}
+{% block content %}
+  <section class="page-heading"><p class="eyebrow">We're here to help</p><h1>Ask ANIRESH</h1><p>A local AI/ML shopping assistant that can look up catalog items, demo checkout details, and your latest order.</p></section>
+  <div class="support-layout">
+    <aside class="support-answer panel" aria-live="polite">
+      <p class="eyebrow">Chat with ANIRESH</p>
+      {% if conversation %}
+        <div class="chat-transcript">
+          {% for turn in conversation %}
+            <article class="chat-turn">
+              <p class="chat-label">You</p>
+              <p class="chat-bubble chat-user">{{ turn.message }}</p>
+              <p class="chat-label">ANIRESH</p>
+              <p class="chat-bubble chat-assistant">{{ turn.response }}</p>
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p>Ask me to find a product, check an order, or explain checkout and returns.</p>
+        <ul><li>Find products by describing what you need.</li><li>Ask about your latest order after signing in.</li><li>Checkout is a demo and does not take payment.</li></ul>
+      {% endif %}
+      <p class="muted">This is an automated demo assistant, not a live human support channel. Questions are saved locally.</p>
+    </aside>
+    <form class="panel form-panel" method="post">
+      <label for="message">How can we help?</label>
+      <textarea id="message" name="message" maxlength="1000" required placeholder="Ask about a product, order, delivery, returns, or checkout...">{{ message }}</textarea>
+      <button class="button button-dark" type="submit">Send message</button>
+    </form>
+  </div>
+{% endblock %}

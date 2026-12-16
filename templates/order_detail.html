@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Order #{{ order.id }} · ANIRESH{% endblock %}
+{% block content %}
+  <section class="page-heading"><p class="eyebrow">Order #{{ order.id }} · {{ order.created_at }}</p><h1>Thanks, {{ order.customer_name }}.</h1><p>Status: <span class="status">{{ order.status }}</span></p></section>
+  <div class="panel order-summary"><h2>Items</h2>{% for item in items %}<p>{{ item.quantity }} × {{ item.name }} <strong>{{ money(item.unit_price * item.quantity) }}</strong></p>{% endfor %}<hr><p class="summary-total">Total <strong>{{ money(order.total) }}</strong></p><p class="muted">Demo order only. No payment was collected.</p><p>Delivery address: {{ order.delivery_address }}</p><a href="{{ url_for('orders') }}">Back to order history</a></div>
+{% endblock %}

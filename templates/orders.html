@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Order history · ANIRESH{% endblock %}
+{% block content %}
+  <section class="page-heading"><p class="eyebrow">Your account</p><h1>Order history</h1><p>Demo orders placed with this account.</p></section>
+  {% if orders %}
+  <div class="order-list">{% for order in orders %}<a class="order-row panel" href="{{ url_for('order_detail', order_id=order.id) }}"><div><span class="eyebrow">Order #{{ order.id }}</span><strong>{{ order.created_at }}</strong></div><span class="status">{{ order.status }}</span><strong>{{ money(order.total) }}</strong><span aria-hidden="true">→</span></a>{% endfor %}</div>
+  {% else %}<div class="empty-state"><h2>No orders yet</h2><p>Your demo purchases will show up here.</p><a class="button button-dark" href="{{ url_for('index') }}">Start shopping</a></div>{% endif %}
+{% endblock %}

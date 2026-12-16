@@ -1,0 +1,814 @@
+import math
+import os
+import re
+import sqlite3
+from collections import Counter, defaultdict
+from datetime import datetime
+from functools import wraps
+from pathlib import Path
+
+from flask import (
+    Flask,
+    abort,
+    flash,
+    g,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+
+PRODUCTS = [
+    ("AeroTune Wireless Headphones", "Audio", 79.99, "Bluetooth headphones with active noise cancellation and a 30-hour battery.", 24),
+    ("PulseFit Smart Watch", "Wearables", 129.00, "Water-resistant fitness watch with heart-rate tracking, GPS, and sleep insights.", 18),
+    ("Nova Phone 128GB", "Electronics", 549.00, "Unlocked smartphone with an OLED display, fast charging, and a sharp camera.", 12),
+    ("Everyday Laptop 14", "Computers", 899.00, "Lightweight laptop for work and study with 16GB memory and all-day battery life.", 9),
+    ("Trailblazer Backpack", "Travel", 64.50, "Comfortable 28L travel backpack with a padded laptop sleeve and water-resistant fabric.", 30),
+    ("HydraSteel Bottle", "Lifestyle", 28.00, "Insulated stainless-steel water bottle that keeps drinks cold during workouts and hikes.", 42),
+    ("Luma Desk Lamp", "Home", 42.00, "Adjustable LED desk lamp with warm lighting, brightness control, and USB charging.", 20),
+    ("BrewMate Coffee Maker", "Home", 89.95, "Programmable drip coffee maker with a reusable filter and thermal carafe.", 14),
+    ("Focus Mechanical Keyboard", "Computers", 74.00, "Quiet mechanical keyboard with a compact layout, tactile keys, and USB-C.", 16),
+    ("SoundPod Mini Speaker", "Audio", 45.00, "Portable Bluetooth speaker with rich sound, a waterproof shell, and 12-hour playtime.", 25),
+    ("MoveWell Yoga Mat", "Fitness", 35.00, "Non-slip cushioned exercise mat for yoga, stretching, and home workouts.", 35),
+    ("SnapShot Digital Camera", "Electronics", 329.00, "Compact digital camera with image stabilization, a bright lens, and 4K video.", 8),
+]
+
+SALES_HISTORY = [
+    ("2025-01", 18400), ("2025-02", 19100), ("2025-03", 20500),
+    ("2025-04", 19900), ("2025-05", 21800), ("2025-06", 22400),
+    ("2025-07", 23200), ("2025-08", 22900), ("2025-09", 24700),
+    ("2025-10", 26100), ("2025-11", 27900), ("2025-12", 29600),
+]
+
+SYNONYMS = {
+    "wireless": ["bluetooth", "cordless"],
+    "music": ["audio", "sound", "headphones", "speaker"],
+    "headset": ["headphones", "earphones"],
+    "mobile": ["phone", "smartphone"],
+    "notebook": ["laptop", "computer"],
+    "workout": ["fitness", "exercise", "training"],
+    "hydration": ["water", "bottle"],
+    "travel": ["backpack", "luggage"],
+    "photo": ["camera", "photography"],
+}
+
+SENTIMENT_TRAINING = [
+    ("excellent quality great product love it", "positive"),
+    ("works perfectly fast and reliable", "positive"),
+    ("comfortable easy to use and beautiful", "positive"),
+    ("great value amazing battery life", "positive"),
+    ("very happy with this purchase", "positive"),
+    ("arrived quickly and works as expected", "positive"),
+    ("high quality and worth every penny", "positive"),
+    ("fantastic sound and comfortable fit", "positive"),
+    ("poor quality and disappointing", "negative"),
+    ("stopped working after one day", "negative"),
+    ("slow frustrating and difficult to use", "negative"),
+    ("bad value waste of money", "negative"),
+    ("uncomfortable and cheaply made", "negative"),
+    ("battery life is terrible", "negative"),
+    ("arrived damaged and does not work", "negative"),
+    ("not worth the price very unhappy", "negative"),
+    ("the product is okay", "neutral"),
+    ("it arrived today", "neutral"),
+    ("does what it says", "neutral"),
+    ("average item with basic features", "neutral"),
+]
+
+
+def tokenize(text):
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def train_sentiment_model():
+    class_counts = Counter()
+    word_counts = defaultdict(Counter)
+    vocabulary = set()
+    for text, label in SENTIMENT_TRAINING:
+        words = tokenize(text)
+        class_counts[label] += 1
+        word_counts[label].update(words)
+        vocabulary.update(words)
+    return class_counts, word_counts, vocabulary
+
+
+SENTIMENT_MODEL = train_sentiment_model()
+
+
+def classify_sentiment(text):
+    class_counts, word_counts, vocabulary = SENTIMENT_MODEL
+    words = tokenize(text)
+    if not words:
+        return "neutral"
+    total_samples = sum(class_counts.values())
+    log_scores = {}
+    for label, count in class_counts.items():
+        score = math.log(count / total_samples)
+        denominator = sum(word_counts[label].values()) + len(vocabulary)
+        for word in words:
+            score += math.log((word_counts[label][word] + 1) / denominator)
+        log_scores[label] = score
+    ranked = sorted(log_scores.items(), key=lambda item: item[1], reverse=True)
+    if ranked[0][1] - ranked[1][1] < 0.45:
+        return "neutral"
+    return ranked[0][0]
+
+
+SUPPORT_INTENT_TRAINING = [
+    ("where is my order", "order"),
+    ("can you track my package", "order"),
+    ("when will my delivery arrive", "order"),
+    ("check the status of my shipment", "order"),
+    ("I have not received my purchase", "order"),
+    ("show my latest order", "order"),
+    ("how do I return this item", "returns"),
+    ("I want a refund", "returns"),
+    ("can I exchange my purchase", "returns"),
+    ("what is your return policy", "returns"),
+    ("how can I send this product back", "returns"),
+    ("I need to return an order", "returns"),
+    ("how do I pay for my purchase", "checkout"),
+    ("is checkout secure", "checkout"),
+    ("what payment methods do you accept", "checkout"),
+    ("do you charge my card", "checkout"),
+    ("how does the payment process work", "checkout"),
+    ("is this a real purchase", "checkout"),
+    ("hello", "greeting"),
+    ("hello there", "greeting"),
+    ("hello assistant", "greeting"),
+    ("hello, can you help", "greeting"),
+    ("hi there", "greeting"),
+    ("good morning", "greeting"),
+    ("hey assistant", "greeting"),
+    ("can you help me", "greeting"),
+    ("what can you do", "greeting"),
+]
+
+
+def train_support_intent_model():
+    class_counts = Counter()
+    word_counts = defaultdict(Counter)
+    vocabulary = set()
+    for text, label in SUPPORT_INTENT_TRAINING:
+        words = tokenize(text)
+        class_counts[label] += 1
+        word_counts[label].update(words)
+        vocabulary.update(words)
+    return class_counts, word_counts, vocabulary
+
+
+SUPPORT_INTENT_MODEL = train_support_intent_model()
+
+
+def classify_support_intent(text):
+    class_counts, word_counts, vocabulary = SUPPORT_INTENT_MODEL
+    words = [word for word in tokenize(text) if word in vocabulary]
+    if not words:
+        return None
+
+    total_samples = sum(class_counts.values())
+    log_scores = {}
+    for label, count in class_counts.items():
+        score = math.log(count / total_samples)
+        denominator = sum(word_counts[label].values()) + len(vocabulary)
+        for word in words:
+            score += math.log((word_counts[label][word] + 1) / denominator)
+        log_scores[label] = score
+
+    maximum = max(log_scores.values())
+    probabilities = {
+        label: math.exp(score - maximum) for label, score in log_scores.items()
+    }
+    probability_total = sum(probabilities.values())
+    intent, probability = max(
+        (
+            (label, score / probability_total)
+            for label, score in probabilities.items()
+        ),
+        key=lambda item: item[1],
+    )
+    return intent if probability >= 0.55 else None
+
+
+def create_app(test_config=None):
+    app = Flask(__name__, instance_relative_config=True)
+    app.config.from_mapping(
+        SECRET_KEY=os.environ.get("SECRET_KEY") or os.urandom(32),
+        DATABASE=os.environ.get(
+            "DATABASE_PATH", str(Path(app.instance_path) / "ecommerce.sqlite")
+        ),
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE") == "1",
+        MAX_CONTENT_LENGTH=1 * 1024 * 1024,
+    )
+    if test_config:
+        app.config.update(test_config)
+    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    init_db(app)
+
+    @app.teardown_appcontext
+    def close_db(_error=None):
+        db = g.pop("db", None)
+        if db is not None:
+            db.close()
+
+    @app.context_processor
+    def template_helpers():
+        return {"current_user": get_current_user(), "money": lambda value: f"${value:,.2f}"}
+
+    @app.get("/")
+    def index():
+        query = request.args.get("q", "").strip()
+        products = search_products(query) if query else get_products()
+        recommendations = recommend_products(
+            get_current_user()["id"] if get_current_user() else None, limit=4
+        )
+        return render_template(
+            "index.html",
+            products=products,
+            recommendations=recommendations,
+            query=query,
+        )
+
+    @app.get("/search")
+    def search():
+        query = request.args.get("q", "").strip()
+        return redirect(url_for("index", q=query))
+
+    @app.get("/product/<int:product_id>")
+    def product_detail(product_id):
+        product = get_product(product_id)
+        if product is None:
+            abort(404)
+        reviews = get_db().execute(
+            """SELECT reviews.*, users.phone FROM reviews
+               LEFT JOIN users ON users.id = reviews.user_id
+               WHERE product_id = ? ORDER BY reviews.id DESC""",
+            (product_id,),
+        ).fetchall()
+        related = recommend_products(
+            get_current_user()["id"] if get_current_user() else None,
+            limit=4,
+            exclude_ids={product_id},
+            category=product["category"],
+        )
+        return render_template(
+            "product.html", product=product, reviews=reviews, related=related
+        )
+
+    @app.post("/cart/add/<int:product_id>")
+    def add_to_cart(product_id):
+        product = get_product(product_id)
+        if product is None:
+            abort(404)
+        try:
+            quantity = int(request.form.get("quantity", 1))
+        except ValueError:
+            quantity = 0
+        cart = session.get("cart", {})
+        current_quantity = int(cart.get(str(product_id), 0))
+        if quantity < 1 or current_quantity + quantity > product["stock"]:
+            flash("Choose a valid quantity that is available in stock.", "error")
+        else:
+            cart[str(product_id)] = current_quantity + quantity
+            session["cart"] = cart
+            flash(f"{product['name']} added to your cart.", "success")
+        return redirect(url_for("product_detail", product_id=product_id))
+
+    @app.get("/cart")
+    def cart():
+        return render_template("cart.html", items=get_cart_items())
+
+    @app.post("/cart/update")
+    def update_cart():
+        cart = {}
+        invalid_quantity = False
+        for key, value in request.form.items():
+            if not key.startswith("quantity_"):
+                continue
+            try:
+                product_id = int(key.removeprefix("quantity_"))
+                quantity = int(value)
+            except ValueError:
+                invalid_quantity = True
+                continue
+            product = get_product(product_id)
+            if quantity == 0:
+                continue
+            if product and 0 < quantity <= product["stock"]:
+                cart[str(product_id)] = quantity
+            else:
+                invalid_quantity = True
+        session["cart"] = cart
+        if invalid_quantity:
+            flash("Some cart quantities were invalid or unavailable; those items were removed.", "error")
+        else:
+            flash("Your cart has been updated.", "success")
+        return redirect(url_for("cart"))
+
+    @app.post("/cart/remove/<int:product_id>")
+    def remove_from_cart(product_id):
+        cart = session.get("cart", {})
+        cart.pop(str(product_id), None)
+        session["cart"] = cart
+        flash("Item removed from your cart.", "success")
+        return redirect(url_for("cart"))
+
+    @app.route("/checkout", methods=["GET", "POST"])
+    @login_required
+    def checkout():
+        items = get_cart_items()
+        if not items:
+            flash("Add an item to your cart before checking out.", "error")
+            return redirect(url_for("cart"))
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            address = request.form.get("address", "").strip()
+            if not name or len(name) > 100 or not address or len(address) > 300:
+                flash("Enter a valid name and delivery address.", "error")
+                return render_template("checkout.html", items=items)
+            db = get_db()
+            try:
+                with db:
+                    total = sum(item["product"]["price"] * item["quantity"] for item in items)
+                    order_cursor = db.execute(
+                        """INSERT INTO orders (user_id, total, status, customer_name,
+                           delivery_address, created_at) VALUES (?, ?, 'Confirmed', ?, ?, ?)""",
+                        (
+                            get_current_user()["id"],
+                            total,
+                            name,
+                            address,
+                            datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        ),
+                    )
+                    order_id = order_cursor.lastrowid
+                    for item in items:
+                        product = item["product"]
+                        changed = db.execute(
+                            "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
+                            (item["quantity"], product["id"], item["quantity"]),
+                        ).rowcount
+                        if not changed:
+                            raise ValueError("An item is no longer available in that quantity.")
+                        db.execute(
+                            """INSERT INTO order_items
+                               (order_id, product_id, quantity, unit_price)
+                               VALUES (?, ?, ?, ?)""",
+                            (order_id, product["id"], item["quantity"], product["price"]),
+                        )
+            except ValueError as error:
+                flash(str(error), "error")
+                return redirect(url_for("cart"))
+            session["cart"] = {}
+            flash("Demo order placed. No payment was collected.", "success")
+            return redirect(url_for("order_detail", order_id=order_id))
+        return render_template("checkout.html", items=items)
+
+    @app.get("/orders")
+    @login_required
+    def orders():
+        rows = get_db().execute(
+            "SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC",
+            (get_current_user()["id"],),
+        ).fetchall()
+        return render_template("orders.html", orders=rows)
+
+    @app.get("/orders/<int:order_id>")
+    @login_required
+    def order_detail(order_id):
+        order = get_db().execute(
+            "SELECT * FROM orders WHERE id = ? AND user_id = ?",
+            (order_id, get_current_user()["id"]),
+        ).fetchone()
+        if order is None:
+            abort(404)
+        items = get_db().execute(
+            """SELECT order_items.*, products.name FROM order_items
+               JOIN products ON products.id = order_items.product_id
+               WHERE order_id = ?""",
+            (order_id,),
+        ).fetchall()
+        return render_template("order_detail.html", order=order, items=items)
+
+    @app.route("/register", methods=["GET", "POST"])
+    def register():
+        if request.method == "POST":
+            phone = normalize_phone(request.form.get("phone", ""))
+            password = request.form.get("password", "")
+            if not re.fullmatch(r"\+?[0-9]{10,15}", phone):
+                flash("Enter a valid phone number, including country code if needed.", "error")
+            elif len(password) < 8 or len(password) > 128:
+                flash("Password must contain between 8 and 128 characters.", "error")
+            else:
+                try:
+                    cursor = get_db().execute(
+                        "INSERT INTO users (phone, password_hash) VALUES (?, ?)",
+                        (phone, generate_password_hash(password)),
+                    )
+                    get_db().commit()
+                    cart = session.get("cart", {})
+                    session.clear()
+                    if cart:
+                        session["cart"] = cart
+                    session["user_id"] = cursor.lastrowid
+                    return redirect(url_for("index"))
+                except sqlite3.IntegrityError:
+                    flash("That phone number already has an account. Please log in.", "error")
+        return render_template("register.html")
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if request.method == "POST":
+            phone = normalize_phone(request.form.get("phone", ""))
+            user = get_db().execute(
+                "SELECT * FROM users WHERE phone = ?", (phone,)
+            ).fetchone()
+            password = request.form.get("password", "")
+            if (
+                user
+                and len(password) <= 128
+                and check_password_hash(user["password_hash"], password)
+            ):
+                cart = session.get("cart", {})
+                session.clear()
+                if cart:
+                    session["cart"] = cart
+                session["user_id"] = user["id"]
+                return redirect(url_for("index"))
+            flash("Phone number or password was not recognized.", "error")
+        return render_template("login.html")
+
+    @app.post("/logout")
+    def logout():
+        session.clear()
+        flash("You are logged out.", "success")
+        return redirect(url_for("index"))
+
+    @app.post("/product/<int:product_id>/review")
+    @login_required
+    def add_review(product_id):
+        product = get_product(product_id)
+        if product is None:
+            abort(404)
+        text = request.form.get("review", "").strip()
+        try:
+            rating = int(request.form.get("rating", 0))
+        except ValueError:
+            rating = 0
+        if not text or len(text) > 1000 or rating not in range(1, 6):
+            flash("Add a review under 1,000 characters and choose a 1-5 star rating.", "error")
+        else:
+            sentiment = classify_sentiment(text)
+            get_db().execute(
+                """INSERT INTO reviews (user_id, product_id, rating, review_text, sentiment)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (get_current_user()["id"], product_id, rating, text, sentiment),
+            )
+            get_db().commit()
+            flash(f"Review saved. The local model classified it as {sentiment}.", "success")
+        return redirect(url_for("product_detail", product_id=product_id))
+
+    @app.route("/support", methods=["GET", "POST"])
+    def support():
+        message = ""
+        if request.method == "POST":
+            message = request.form.get("message", "").strip()
+            if not message or len(message) > 1000:
+                flash("Enter a support message under 1,000 characters.", "error")
+            else:
+                response = answer_support_question(message)
+                user = get_current_user()
+                session.setdefault("_support_id", os.urandom(12).hex())
+                get_db().execute(
+                    """INSERT INTO support_messages (user_id, session_id, message,
+                       response, created_at) VALUES (?, ?, ?, ?, ?)""",
+                    (
+                        user["id"] if user else None,
+                        session.get("_support_id", ""),
+                        message,
+                        response,
+                        datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    ),
+                )
+                get_db().commit()
+        session.setdefault("_support_id", os.urandom(12).hex())
+        conversation = get_db().execute(
+            """SELECT message, response, created_at FROM support_messages
+               WHERE session_id = ? ORDER BY id DESC LIMIT 10""",
+            (session["_support_id"],),
+        ).fetchall()
+        return render_template(
+            "support.html",
+            conversation=list(reversed(conversation)),
+            message=message,
+        )
+
+    @app.get("/insights")
+    @login_required
+    def insights():
+        history = get_db().execute(
+            "SELECT month, revenue FROM sales_history ORDER BY month"
+        ).fetchall()
+        forecast = forecast_sales([row["revenue"] for row in history])
+        sentiment_counts = get_db().execute(
+            "SELECT sentiment, COUNT(*) AS count FROM reviews GROUP BY sentiment"
+        ).fetchall()
+        return render_template(
+            "insights.html",
+            history=history,
+            forecast=forecast,
+            sentiment_counts={row["sentiment"]: row["count"] for row in sentiment_counts},
+        )
+
+    return app
+
+
+def normalize_phone(phone):
+    phone = phone.strip().replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
+    return phone
+
+
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect(current_app_config_database())
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+    return g.db
+
+
+def current_app_config_database():
+    from flask import current_app
+
+    return current_app.config["DATABASE"]
+
+
+def init_db(app):
+    connection = sqlite3.connect(app.config["DATABASE"])
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY,
+            phone TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS products (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            price REAL NOT NULL,
+            description TEXT NOT NULL,
+            stock INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS orders (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            total REAL NOT NULL,
+            status TEXT NOT NULL,
+            customer_name TEXT NOT NULL,
+            delivery_address TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS order_items (
+            id INTEGER PRIMARY KEY,
+            order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+            product_id INTEGER NOT NULL REFERENCES products(id),
+            quantity INTEGER NOT NULL,
+            unit_price REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS reviews (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER REFERENCES users(id),
+            product_id INTEGER NOT NULL REFERENCES products(id),
+            rating INTEGER NOT NULL,
+            review_text TEXT NOT NULL,
+            sentiment TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS support_messages (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER REFERENCES users(id),
+            session_id TEXT NOT NULL,
+            message TEXT NOT NULL,
+            response TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sales_history (
+            month TEXT PRIMARY KEY,
+            revenue REAL NOT NULL
+        );
+        """
+    )
+    connection.executemany(
+        """INSERT OR IGNORE INTO products (name, category, price, description, stock)
+           VALUES (?, ?, ?, ?, ?)""",
+        PRODUCTS,
+    )
+    connection.executemany(
+        "INSERT OR IGNORE INTO sales_history (month, revenue) VALUES (?, ?)",
+        SALES_HISTORY,
+    )
+    connection.executemany(
+        """INSERT OR IGNORE INTO reviews
+           (id, user_id, product_id, rating, review_text, sentiment)
+           VALUES (?, NULL, ?, ?, ?, ?)""",
+        [
+            (1, 1, 5, "Fantastic sound and comfortable fit.", "positive"),
+            (2, 1, 4, "Great battery life and easy to use.", "positive"),
+            (3, 4, 3, "The laptop works as expected.", "neutral"),
+            (4, 3, 2, "Disappointing battery life and poor value.", "negative"),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+
+def get_current_user():
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    return get_db().execute(
+        "SELECT id, phone FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not get_current_user():
+            flash("Log in to continue.", "error")
+            return redirect(url_for("login"))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def get_product(product_id):
+    return get_db().execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+
+
+def get_products():
+    return get_db().execute("SELECT * FROM products ORDER BY id").fetchall()
+
+
+def search_products(query):
+    products = get_products()
+    if not query:
+        return products
+    documents = [
+        tokenize(f"{product['name']} {product['category']} {product['description']}")
+        for product in products
+    ]
+    document_frequency = Counter(
+        term for document in documents for term in set(document)
+    )
+    query_terms = set(tokenize(query))
+    for term in tuple(query_terms):
+        query_terms.update(SYNONYMS.get(term, []))
+    document_count = len(documents)
+
+    def vectorize(words):
+        counts = Counter(words)
+        return {
+            term: (1 + math.log(count))
+            * (math.log((document_count + 1) / (document_frequency[term] + 1)) + 1)
+            for term, count in counts.items()
+        }
+
+    query_vector = vectorize([term for term in query_terms if term in document_frequency])
+    if not query_vector:
+        return []
+    query_norm = math.sqrt(sum(weight * weight for weight in query_vector.values()))
+    ranked = []
+    for product, words in zip(products, documents):
+        product_vector = vectorize(words)
+        product_norm = math.sqrt(sum(weight * weight for weight in product_vector.values()))
+        if not product_norm:
+            continue
+        score = sum(
+            weight * product_vector.get(term, 0)
+            for term, weight in query_vector.items()
+        ) / (query_norm * product_norm)
+        if score > 0:
+            ranked.append((score, product))
+    return [product for _score, product in sorted(ranked, key=lambda item: item[0], reverse=True)]
+
+
+def recommend_products(user_id=None, limit=6, exclude_ids=None, category=None):
+    excluded = set(exclude_ids or ())
+    db = get_db()
+    affinity = Counter()
+    if user_id:
+        purchases = db.execute(
+            """SELECT products.category, order_items.product_id, order_items.quantity
+               FROM orders JOIN order_items ON orders.id = order_items.order_id
+               JOIN products ON products.id = order_items.product_id
+               WHERE orders.user_id = ?""",
+            (user_id,),
+        ).fetchall()
+        for purchase in purchases:
+            affinity[purchase["category"]] += purchase["quantity"]
+    if category:
+        affinity[category] += 2
+    popularity = Counter()
+    rows = db.execute(
+        """SELECT order_items.product_id, SUM(order_items.quantity) AS quantity
+           FROM order_items GROUP BY order_items.product_id"""
+    ).fetchall()
+    popularity.update({row["product_id"]: row["quantity"] for row in rows})
+    products = get_products()
+    if not products:
+        return []
+    max_popularity = max(popularity.values(), default=0) or 1
+    scored = []
+    for product in products:
+        if product["id"] in excluded or product["stock"] < 1:
+            continue
+        score = 0.15 * popularity[product["id"]] / max_popularity
+        if affinity:
+            score += 0.7 * affinity[product["category"]] / max(affinity.values())
+        else:
+            score += 0.2
+        scored.append((score, product["id"], product))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [item[2] for item in scored[:limit]]
+
+
+def get_cart_items():
+    cart = session.get("cart", {})
+    items = []
+    for product_id, quantity in cart.items():
+        try:
+            product = get_product(int(product_id))
+            quantity = int(quantity)
+        except (ValueError, TypeError):
+            continue
+        if product and quantity > 0:
+            items.append(
+                {
+                    "product": product,
+                    "quantity": min(quantity, product["stock"]),
+                    "subtotal": product["price"] * min(quantity, product["stock"]),
+                }
+            )
+    return [item for item in items if item["quantity"]]
+
+
+def forecast_sales(values, periods=3):
+    if not values:
+        return []
+    count = len(values)
+    x_mean = (count - 1) / 2
+    y_mean = sum(values) / count
+    denominator = sum((index - x_mean) ** 2 for index in range(count))
+    slope = (
+        sum((index - x_mean) * (value - y_mean) for index, value in enumerate(values))
+        / denominator
+        if denominator
+        else 0
+    )
+    predictions = []
+    for step in range(periods):
+        prediction = max(0, y_mean + slope * (count + step - x_mean))
+        predictions.append(round(prediction, 2))
+    return predictions
+
+
+def answer_support_question(message):
+    intent = classify_support_intent(message)
+    if intent == "greeting":
+        return "Hi! I can help find products, check your latest order, and answer questions about checkout or returns."
+    if intent == "order":
+        user = get_current_user()
+        if user:
+            order = get_db().execute(
+                "SELECT id, status, created_at FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                (user["id"],),
+            ).fetchone()
+            if order:
+                return (
+                    f"Your latest order #{order['id']} is {order['status']} "
+                    f"(placed {order['created_at']}). View it in Order history."
+                )
+        return "Sign in and open Order history to see your order status. Demo orders are confirmed immediately."
+    if intent == "returns":
+        return "For this demo, returns are not processed automatically. Please leave your order number and request; this support inbox is stored locally."
+    if intent == "checkout":
+        return "Checkout is a demonstration only. It records an order but does not collect payment or card details."
+    matches = search_products(message)[:3]
+    if matches:
+        names = ", ".join(product["name"] for product in matches)
+        return f"These catalog items may help: {names}. Use search or open a product page for details."
+    return "I couldn't find a catalog answer for that. Leave your question here and it will be saved in the local demo support inbox."
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

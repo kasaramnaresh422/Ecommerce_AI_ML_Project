@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Demo checkout · ANIRESH{% endblock %}
+{% block content %}
+  <section class="page-heading"><p class="eyebrow">Almost yours</p><h1>Delivery details</h1><p>This is a demo order. No payment is taken and no card details are requested.</p></section>
+  <div class="checkout-layout">
+    <form class="panel form-panel" method="post">
+      <label for="name">Full name</label><input id="name" name="name" maxlength="100" required value="{{ request.form.get('name', current_user.phone) }}">
+      <label for="address">Delivery address</label><textarea id="address" name="address" maxlength="300" required>{{ request.form.get('address', '') }}</textarea>
+      <button class="button button-dark" type="submit">Place demo order</button>
+    </form>
+    <aside class="panel order-summary"><h2>Order summary</h2>{% for item in items %}<p>{{ item.quantity }} × {{ item.product.name }} <strong>{{ money(item.subtotal) }}</strong></p>{% endfor %}<hr><p class="summary-total">Total <strong>{{ money(items|sum(attribute='subtotal')) }}</strong></p></aside>
+  </div>
+{% endblock %}
