@@ -3,9 +3,9 @@
 {% block content %}
   <section class="hero">
     <div class="hero-copy">
-      <p class="eyebrow">Good finds, thoughtfully picked</p>
-      <h1>Find your next<br><em>everyday favorite.</em></h1>
-      <p>Explore a curated collection with recommendations and smart product discovery built in.</p>
+      <p class="eyebrow">Lalithaa Jewellery selection</p>
+      <h1>Explore timeless<br><em>jewellery designs.</em></h1>
+      <p>Browse selected gold and diamond designs from <a href="https://www.lalithaajewellery.com/">Lalithaa Jewellery</a>. Prices and availability are confirmed by the retailer.</p>
       <a class="button button-dark" href="#catalog">Explore the collection <span aria-hidden="true">→</span></a>
     </div>
     <div class="hero-art" aria-label="Featured product collection">
@@ -22,7 +22,7 @@
   </section>
   {% endif %}
   <section class="section-block" id="catalog">
-    <div class="section-heading"><div><p class="eyebrow">The collection</p><h2>{% if query %}Results for “{{ query }}”{% else %}Browse all products{% endif %}</h2></div><span class="muted">{{ products|length }} products</span></div>
+    <div class="section-heading"><div><p class="eyebrow">The collection</p><h2>{% if query %}Results for “{{ query }}”{% else %}Browse jewellery{% endif %}</h2></div><span class="muted">{{ products|length }} designs</span></div>
     {% if products %}
       <div class="product-grid">
         {% for product in products %}{% include "_product_card.html" %}{% endfor %}
@@ -31,5 +31,5 @@
       <div class="empty-state"><h3>No matching products yet</h3><p>Try a product type, category, or related phrase.</p><a href="{{ url_for('index') }}">See the full collection</a></div>
     {% endif %}
   </section>
-  <section class="feature-strip"><div><span>✦</span><strong>Smarter discovery</strong><p>Search that understands related product terms.</p></div><div><span>↗</span><strong>Made for you</strong><p>Recommendations adapt to your purchase history.</p></div><div><span>♡</span><strong>Here to help</strong><p>Ask the local shopping assistant any time.</p></div></section>
+  <section class="feature-strip"><div><span>✦</span><strong>Price on inquiry</strong><p>Retailer prices are not published in this demo.</p></div><div><span>↗</span><strong>Smarter discovery</strong><p>Search and recommendations help explore designs.</p></div><div><span>♡</span><strong>Here to help</strong><p>Ask the local shopping assistant any time.</p></div></section>
 {% endblock %}

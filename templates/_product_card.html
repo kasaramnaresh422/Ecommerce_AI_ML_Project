@@ -7,12 +7,17 @@
     <p class="eyebrow">{{ product.category }}</p>
     <h3><a href="{{ url_for('product_detail', product_id=product.id) }}">{{ product.name }}</a></h3>
     <div class="product-card-bottom">
-      <strong>{{ money(product.price) }}</strong>
-      <form action="{{ url_for('add_to_cart', product_id=product.id) }}" method="post">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="quantity" value="1">
-        <button class="button button-small" type="submit">Add</button>
-      </form>
+      {% if product.price_on_request %}
+        <strong>Price on inquiry</strong>
+        <a class="button button-small" href="{{ url_for('product_detail', product_id=product.id) }}">Details</a>
+      {% else %}
+        <strong>{{ money(product.price) }}</strong>
+        <form action="{{ url_for('add_to_cart', product_id=product.id) }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="quantity" value="1">
+          <button class="button button-small" type="submit">Add</button>
+        </form>
+      {% endif %}
     </div>
   </div>
 </article>

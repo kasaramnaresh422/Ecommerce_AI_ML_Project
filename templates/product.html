@@ -6,17 +6,25 @@
     <div class="detail-art art-{{ product.id % 6 }}"><span>{{ product.category }}</span><strong>{{ product.name[:1] }}</strong></div>
     <div class="detail-copy">
       <p class="eyebrow">{{ product.category }}</p><h1>{{ product.name }}</h1>
-      <p class="detail-price">{{ money(product.price) }}</p>
+      <p class="detail-price">{% if product.price_on_request %}Price on inquiry{% else %}{{ money(product.price) }}{% endif %}</p>
       <p class="detail-description">{{ product.description }}</p>
+      {% if product.price_on_request %}
+      <p class="stock-note">Contact the retailer to confirm current price and availability.</p>
+      {% else %}
       <p class="stock-note">{% if product.stock > 0 %}{{ product.stock }} in stock{% else %}Currently out of stock{% endif %}</p>
-      {% if product.stock > 0 %}
+      {% endif %}
+      {% if product.stock > 0 and not product.price_on_request %}
       <form class="buy-form" action="{{ url_for('add_to_cart', product_id=product.id) }}" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="quantity">Quantity</label><input id="quantity" type="number" name="quantity" value="1" min="1" max="{{ product.stock }}">
         <button class="button button-dark" type="submit">Add to cart</button>
       </form>
       {% endif %}
+      {% if product.price_on_request %}
+      <div class="demo-note">This design is inquiry-only and cannot be purchased through demo checkout.</div>
+      {% else %}
       <div class="demo-note">Demo checkout only — no payment information is collected.</div>
+      {% endif %}
     </div>
   </section>
   <section class="section-block">

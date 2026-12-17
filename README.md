@@ -1,21 +1,23 @@
 # ANIRESH Shop — Ecommerce + AI/ML Demo
 
-A locally runnable Flask storefront with product discovery, a SQLite-backed cart and demo checkout, mobile-number accounts, order history, reviews, and small AI/ML features.
+A locally runnable Flask jewellery catalogue with product discovery, mobile-number accounts, order history, reviews, and small AI/ML features.
 
 ## Features
 
-- Product catalog with related-term search using TF-IDF cosine similarity and a small synonym map.
+- Jewellery catalogue inspired by publicly listed product names and reference codes from [Lalithaa Jewellery](https://www.lalithaajewellery.com/).
+- Product discovery with related-term search using TF-IDF cosine similarity and a small synonym map.
 - Content/category and purchase-history recommendations, with popular products for visitors.
 - Mobile-number registration and login with salted password hashing.
-- Session cart, stock checks, demo checkout, and account-scoped purchase history.
+- Inquiry-only product listings. Prices and availability must be confirmed with the retailer; these products cannot be added to the demo cart or checked out.
+- Account-scoped purchase history that preserves legacy order records.
 - Local AI/ML shopping chatbot using a Naive Bayes intent classifier for support questions and TF-IDF retrieval for catalog recommendations. Recent chat history is available per browser session.
 - Product reviews classified as positive, neutral, or negative by a Multinomial Naive Bayes model trained on a small example corpus.
 - Sales trend forecast using least-squares linear regression over generated sample data.
 
-Sample product prices, order amounts, and revenue are shown in Indian rupees (INR).
-Existing dollar amounts were converted at USD 1 = INR 92.10 ([reference rate dated
-2026-12-16](https://api.frankfurter.dev/v1/2026-12-16?base=USD&symbols=INR));
-update the sample prices before using them for real transactions.
+Legacy demo amounts and sample revenue are shown in Indian rupees (INR). Existing
+dollar amounts were converted at USD 1 = INR 92.10 ([reference rate dated
+2026-12-16](https://api.frankfurter.dev/v1/2026-12-16?base=USD&symbols=INR)).
+These converted values are not prices for the jewellery catalogue.
 
 ## Run locally
 
@@ -72,6 +74,6 @@ python -m unittest discover -s tests -v
 
 ## Demo limits and production work
 
-The catalog and sales history are sample data. Checkout records an order and adjusts inventory, but does **not** process a payment. Mobile numbers are account identifiers; no SMS verification or messages are sent. The chatbot runs locally without a hosted model or API key and is not staffed customer support. Its intent model is trained on a small example corpus; the models are deliberately small and transparent, and are not a substitute for models trained on representative business data.
+The jewellery catalogue is a demonstration selection based on publicly visible retailer product names and reference codes; no product images or fixed prices are included. Confirm products, prices, and availability with the retailer. Sales history is sample data. Any remaining demo checkout records an order and adjusts inventory, but does **not** process a payment. Mobile numbers are account identifiers; no SMS verification or messages are sent. The chatbot runs locally without a hosted model or API key and is not staffed customer support. Its intent model is trained on a small example corpus; the models are deliberately small and transparent, and are not a substitute for models trained on representative business data.
 
 Before production use, add CSRF protection, rate limiting, phone verification through an SMS provider, a real payment provider and webhook verification, privacy/retention controls, a production database, monitoring, and security review. Configure HTTPS and a strong secret key.

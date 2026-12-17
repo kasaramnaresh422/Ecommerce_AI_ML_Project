@@ -28,24 +28,44 @@ class EcommerceAppTests(unittest.TestCase):
         )
 
     def post(self, path, data=None, **kwargs):
-        response = self.client.get("/")
+        response = self.client.get("/support")
         match = re.search(rb'name="csrf_token" value="([^"]+)"', response.data)
+        if match is None:
+            response = self.client.get("/register")
+            match = re.search(
+                rb'name="csrf_token" value="([^"]+)"', response.data
+            )
         self.assertIsNotNone(match)
         payload = dict(data or {})
         payload["csrf_token"] = match.group(1).decode("ascii")
         return self.client.post(path, data=payload, **kwargs)
 
+    def add_fixed_price_product(self):
+        with self.app.app_context():
+            from app import get_db
+
+            cursor = get_db().execute(
+                """INSERT INTO products
+                   (name, category, price, description, stock, price_on_request, is_active)
+                   VALUES ('Test Item', 'Test', 125.00, 'Checkout test item', 5, 0, 1)"""
+            )
+            get_db().commit()
+            return cursor.lastrowid
+
     def test_homepage_and_related_term_search(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("₹7,367.08".encode("utf-8"), response.data)
+        self.assertIn(b"Price on inquiry", response.data)
+        self.assertIn(b"CZ DYE NAGASH", response.data)
+        self.assertNotIn("₹0.00".encode("utf-8"), response.data)
         self.assertNotIn(b"$", response.data)
-        results = self.client.get("/?q=wireless%20music")
+        results = self.client.get("/?q=gold%20ring")
         self.assertEqual(results.status_code, 200)
-        self.assertIn(b"AeroTune Wireless Headphones", results.data)
+        self.assertIn(b"GRI0080011", results.data)
 
     def test_mobile_registration_cart_checkout_and_order_history(self):
-        add_response = self.post("/cart/add/1", {"quantity": "2"})
+        product_id = self.add_fixed_price_product()
+        add_response = self.post(f"/cart/add/{product_id}", {"quantity": "2"})
         self.assertEqual(add_response.status_code, 302)
         self.assertEqual(self.client.get("/checkout").status_code, 302)
         response = self.register()
@@ -62,14 +82,37 @@ class EcommerceAppTests(unittest.TestCase):
         with self.app.app_context():
             from app import get_db
 
-            stock = get_db().execute("SELECT stock FROM products WHERE id = 1").fetchone()["stock"]
-            self.assertEqual(stock, 22)
+            stock = get_db().execute(
+                "SELECT stock FROM products WHERE id = ?", (product_id,)
+            ).fetchone()["stock"]
+            self.assertEqual(stock, 3)
 
     def test_cart_item_can_be_removed(self):
-        self.post("/cart/add/1", {"quantity": "1"})
-        response = self.post("/cart/remove/1", follow_redirects=True)
+        product_id = self.add_fixed_price_product()
+        self.post(f"/cart/add/{product_id}", {"quantity": "1"})
+        response = self.post(f"/cart/remove/{product_id}", follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Your cart is waiting", response.data)
+
+    def test_inquiry_products_cannot_be_added_to_cart_or_checked_out(self):
+        self.register()
+        with self.app.app_context():
+            from app import get_db
+
+            product_id = get_db().execute(
+                "SELECT id FROM products WHERE name = 'CZ DYE NAGASH'"
+            ).fetchone()["id"]
+
+        response = self.post(
+            f"/cart/add/{product_id}", {"quantity": "1"}, follow_redirects=True
+        )
+        self.assertIn(b"Price on inquiry", response.data)
+        self.assertIn(b"cannot be purchased through demo checkout", response.data)
+        cart_response = self.client.get("/cart")
+        self.assertIn(b"Your cart is waiting", cart_response.data)
+        checkout_response = self.client.get("/checkout")
+        self.assertEqual(checkout_response.status_code, 302)
+        self.assertEqual(checkout_response.location, "/cart")
 
     def test_sentiment_and_sales_forecast(self):
         self.assertEqual(classify_sentiment("Excellent quality, I love this great product"), "positive")
@@ -103,7 +146,7 @@ class EcommerceAppTests(unittest.TestCase):
         missing_token = self.client.post("/support", data={"message": "Hello"})
         self.assertEqual(missing_token.status_code, 400)
 
-        response = self.client.get("/")
+        response = self.client.get("/support")
         match = re.search(rb'name="csrf_token" value="([^"]+)"', response.data)
         self.assertIsNotNone(match)
         invalid_token = match.group(1).decode("ascii") + "invalid"

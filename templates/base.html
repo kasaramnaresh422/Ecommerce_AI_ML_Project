@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Shop thoughtfully selected products with helpful AI-powered discovery.">
+  <meta name="description" content="Explore selected Lalithaa Jewellery designs with helpful product discovery.">
   <title>{% block title %}ANIRESH Shop{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
@@ -12,7 +12,7 @@
     <a class="brand" href="{{ url_for('index') }}">ANIRESH<span>.</span></a>
     <form class="search-form" action="{{ url_for('search') }}" method="get">
       <label class="sr-only" for="site-search">Search products</label>
-      <input id="site-search" type="search" name="q" value="{{ request.args.get('q', '') }}" placeholder="Try “wireless music”">
+      <input id="site-search" type="search" name="q" value="{{ request.args.get('q', '') }}" placeholder="Try “gold ring”">
       <button class="button button-dark" type="submit">Search</button>
     </form>
     <nav class="main-nav" aria-label="Main navigation">

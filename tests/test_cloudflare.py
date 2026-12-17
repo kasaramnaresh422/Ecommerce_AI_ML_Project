@@ -155,16 +155,32 @@ class CloudflareDeploymentTests(unittest.TestCase):
             product_count = connection.execute(
                 "SELECT COUNT(*) FROM products"
             ).fetchone()[0]
+            active_count = connection.execute(
+                "SELECT COUNT(*) FROM products WHERE is_active = 1"
+            ).fetchone()[0]
             sales_count = connection.execute(
                 "SELECT COUNT(*) FROM sales_history"
             ).fetchone()[0]
-            self.assertEqual(product_count, 12)
+            self.assertEqual(product_count, 20)
+            self.assertEqual(active_count, 8)
             self.assertEqual(sales_count, 12)
             self.assertEqual(
                 connection.execute(
                     "SELECT price FROM products WHERE id = 1"
                 ).fetchone()[0],
                 7367.08,
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT is_active FROM products WHERE id = 1"
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT price_on_request FROM products WHERE name = 'CZ DYE NAGASH'"
+                ).fetchone()[0],
+                1,
             )
             self.assertEqual(
                 connection.execute(
@@ -203,6 +219,10 @@ class CloudflareDeploymentTests(unittest.TestCase):
             self.assertEqual(
                 connection.execute("SELECT price FROM products WHERE id = 1").fetchone()[0],
                 7367.08,
+            )
+            self.assertEqual(
+                connection.execute("SELECT is_active FROM products WHERE id = 1").fetchone()[0],
+                0,
             )
             self.assertEqual(
                 connection.execute("SELECT total FROM orders WHERE id = 1").fetchone()[0],

@@ -29,19 +29,30 @@ class DatabaseIntegrityError(Exception):
 
 
 PRODUCTS = [
-    ("AeroTune Wireless Headphones", "Audio", 7367.08, "Bluetooth headphones with active noise cancellation and a 30-hour battery.", 24),
-    ("PulseFit Smart Watch", "Wearables", 11880.90, "Water-resistant fitness watch with heart-rate tracking, GPS, and sleep insights.", 18),
-    ("Nova Phone 128GB", "Electronics", 50562.90, "Unlocked smartphone with an OLED display, fast charging, and a sharp camera.", 12),
-    ("Everyday Laptop 14", "Computers", 82797.90, "Lightweight laptop for work and study with 16GB memory and all-day battery life.", 9),
-    ("Trailblazer Backpack", "Travel", 5940.45, "Comfortable 28L travel backpack with a padded laptop sleeve and water-resistant fabric.", 30),
-    ("HydraSteel Bottle", "Lifestyle", 2578.80, "Insulated stainless-steel water bottle that keeps drinks cold during workouts and hikes.", 42),
-    ("Luma Desk Lamp", "Home", 3868.20, "Adjustable LED desk lamp with warm lighting, brightness control, and USB charging.", 20),
-    ("BrewMate Coffee Maker", "Home", 8284.40, "Programmable drip coffee maker with a reusable filter and thermal carafe.", 14),
-    ("Focus Mechanical Keyboard", "Computers", 6815.40, "Quiet mechanical keyboard with a compact layout, tactile keys, and USB-C.", 16),
-    ("SoundPod Mini Speaker", "Audio", 4144.50, "Portable Bluetooth speaker with rich sound, a waterproof shell, and 12-hour playtime.", 25),
-    ("MoveWell Yoga Mat", "Fitness", 3223.50, "Non-slip cushioned exercise mat for yoga, stretching, and home workouts.", 35),
-    ("SnapShot Digital Camera", "Electronics", 30300.90, "Compact digital camera with image stabilization, a bright lens, and 4K video.", 8),
+    ("CZ DYE NAGASH", "Gold necklaces", "Lalithaa Jewellery reference GNE09951; listed as 91.6% purity with 94.15 g net weight. Price and availability by inquiry."),
+    ("GOLD NAGASH NECKLACE", "Gold necklaces", "A gold necklace listed in the Lalithaa Jewellery catalogue. Price and availability by inquiry."),
+    ("Diamond Necklace and Earring Set", "Diamond jewellery", "A necklace and earring set listed in the Lalithaa Jewellery catalogue. Price and availability by inquiry."),
+    ("Yellow Gold Diamond Necklace Set", "Diamond jewellery", "A yellow-gold diamond necklace set listed in the Lalithaa Jewellery catalogue. Price and availability by inquiry."),
+    ("Gold Ring · GRI0080011", "Gold rings", "Lalithaa Jewellery product reference GRI0080011. Price and availability by inquiry."),
+    ("Gold Ring · GRI0080022", "Gold rings", "Lalithaa Jewellery product reference GRI0080022. Price and availability by inquiry."),
+    ("Gold Ring · GRI0080006", "Gold rings", "Lalithaa Jewellery product reference GRI0080006. Price and availability by inquiry."),
+    ("Gold Ring · GRI0080008", "Gold rings", "Lalithaa Jewellery product reference GRI0080008. Price and availability by inquiry."),
 ]
+
+LEGACY_SAMPLE_PRODUCT_NAMES = (
+    "AeroTune Wireless Headphones",
+    "PulseFit Smart Watch",
+    "Nova Phone 128GB",
+    "Everyday Laptop 14",
+    "Trailblazer Backpack",
+    "HydraSteel Bottle",
+    "Luma Desk Lamp",
+    "BrewMate Coffee Maker",
+    "Focus Mechanical Keyboard",
+    "SoundPod Mini Speaker",
+    "MoveWell Yoga Mat",
+    "SnapShot Digital Camera",
+)
 
 SALES_HISTORY = [
     ("2025-01", 1694640), ("2025-02", 1759110), ("2025-03", 1888050),
@@ -52,6 +63,7 @@ SALES_HISTORY = [
 
 USD_TO_INR_RATE = 92.10
 CURRENCY_MIGRATION_VERSION = 1
+CATALOG_MIGRATION_VERSION = 2
 USD_SAMPLE_PRICES = (
     79.99,
     129.00,
@@ -321,7 +333,9 @@ def init_db(app):
             category TEXT NOT NULL,
             price REAL NOT NULL,
             description TEXT NOT NULL,
-            stock INTEGER NOT NULL DEFAULT 0
+            stock INTEGER NOT NULL DEFAULT 0,
+            price_on_request INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE IF NOT EXISTS orders (
             id INTEGER PRIMARY KEY,
@@ -362,27 +376,18 @@ def init_db(app):
         """
     )
     migrate_currency_to_inr(connection)
+    migrate_catalog_to_jewellery(connection)
     for product in PRODUCTS:
         connection.execute(
-            """INSERT INTO products (name, category, price, description, stock)
-               SELECT ?, ?, ?, ?, ?
+            """INSERT INTO products
+               (name, category, price, description, stock, price_on_request, is_active)
+               SELECT ?, ?, 0, ?, 0, 1, 1
                WHERE NOT EXISTS (SELECT 1 FROM products WHERE name = ?)""",
-            (*product, product[0]),
+            (product[0], product[1], product[2], product[0]),
         )
     connection.executemany(
         "INSERT OR IGNORE INTO sales_history (month, revenue) VALUES (?, ?)",
         SALES_HISTORY,
-    )
-    connection.executemany(
-        """INSERT OR IGNORE INTO reviews
-           (id, user_id, product_id, rating, review_text, sentiment)
-           VALUES (?, NULL, ?, ?, ?, ?)""",
-        [
-            (1, 1, 5, "Fantastic sound and comfortable fit.", "positive"),
-            (2, 1, 4, "Great battery life and easy to use.", "positive"),
-            (3, 4, 3, "The laptop works as expected.", "neutral"),
-            (4, 3, 2, "Disappointing battery life and poor value.", "negative"),
-        ],
     )
     connection.commit()
     connection.close()
@@ -412,6 +417,30 @@ def migrate_currency_to_inr(connection):
         (USD_TO_INR_RATE,),
     )
     connection.execute(f"PRAGMA user_version = {CURRENCY_MIGRATION_VERSION}")
+
+
+def migrate_catalog_to_jewellery(connection):
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version >= CATALOG_MIGRATION_VERSION:
+        return
+
+    columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(products)")
+    }
+    if "price_on_request" not in columns:
+        connection.execute(
+            "ALTER TABLE products ADD COLUMN price_on_request INTEGER NOT NULL DEFAULT 0"
+        )
+    if "is_active" not in columns:
+        connection.execute(
+            "ALTER TABLE products ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1"
+        )
+    placeholders = ", ".join("?" for _name in LEGACY_SAMPLE_PRODUCT_NAMES)
+    connection.execute(
+        f"UPDATE products SET is_active = 0 WHERE name IN ({placeholders})",
+        LEGACY_SAMPLE_PRODUCT_NAMES,
+    )
+    connection.execute(f"PRAGMA user_version = {CATALOG_MIGRATION_VERSION}")
 
 
 def get_current_user():
@@ -475,6 +504,9 @@ def add_to_cart(product_id):
     product = get_product(product_id)
     if product is None:
         abort(404)
+    if product["price_on_request"]:
+        flash("This item is available by inquiry and cannot be purchased through demo checkout.", "error")
+        return redirect(url_for("product_detail", product_id=product_id))
     try:
         quantity = int(request.form.get("quantity", 1))
     except ValueError:
@@ -507,7 +539,7 @@ def update_cart():
         product = get_product(product_id)
         if quantity == 0:
             continue
-        if product and 0 < quantity <= product["stock"]:
+        if product and not product["price_on_request"] and 0 < quantity <= product["stock"]:
             cart[str(product_id)] = quantity
         else:
             invalid_quantity = True
@@ -757,11 +789,15 @@ def register_routes(app):
 
 
 def get_product(product_id):
-    return get_db().execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    return get_db().execute(
+        "SELECT * FROM products WHERE id = ? AND is_active = 1", (product_id,)
+    ).fetchone()
 
 
 def get_products():
-    return get_db().execute("SELECT * FROM products ORDER BY id").fetchall()
+    return get_db().execute(
+        "SELECT * FROM products WHERE is_active = 1 ORDER BY id"
+    ).fetchall()
 
 
 def search_products(query):
@@ -835,7 +871,10 @@ def recommend_products(user_id=None, limit=6, exclude_ids=None, category=None):
     max_popularity = max(popularity.values(), default=0) or 1
     scored = []
     for product in products:
-        if product["id"] in excluded or product["stock"] < 1:
+        if (
+            product["id"] in excluded
+            or (product["stock"] < 1 and not product["price_on_request"])
+        ):
             continue
         score = 0.15 * popularity[product["id"]] / max_popularity
         if affinity:
@@ -856,7 +895,7 @@ def get_cart_items():
             quantity = int(quantity)
         except (ValueError, TypeError):
             continue
-        if product and quantity > 0:
+        if product and not product["price_on_request"] and quantity > 0:
             items.append(
                 {
                     "product": product,
