@@ -2,10 +2,14 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+
+from flask import Flask, Response, request
 
 from app import DatabaseIntegrityError, create_app
 from cloudflare_d1 import D1Database
+from cloudflare_session import CloudflareSessionInterface
 
 
 class FakeStatement:
@@ -39,6 +43,24 @@ class FakeD1Binding:
 
 
 class CloudflareDeploymentTests(unittest.TestCase):
+    def test_worker_session_saves_with_secret_after_request_context(self):
+        app = Flask(__name__)
+        app.config["SECRET_KEY"] = None
+        session_interface = CloudflareSessionInterface()
+        with app.test_request_context(
+            "/",
+            environ_overrides={
+                "workers.env": SimpleNamespace(SECRET_KEY="worker-test-key")
+            },
+        ):
+            session = session_interface.open_session(app, request._get_current_object())
+            session["value"] = "persisted"
+
+        response = Response()
+        with patch("cloudflare_session.has_request_context", return_value=False):
+            session_interface.save_session(app, session, response)
+        self.assertIn("Set-Cookie", response.headers)
+
     def test_worker_app_does_not_initialize_ephemeral_sqlite(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             database = Path(temp_dir) / "worker.sqlite"

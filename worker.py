@@ -1,11 +1,10 @@
-from flask import Response, abort, has_request_context, request
-from flask.sessions import SecureCookieSessionInterface
-from itsdangerous import URLSafeTimedSerializer
+from flask import Response, abort, request
 from jinja2 import BaseLoader, TemplateNotFound
 from pyodide.ffi import run_sync
 from workers import wsgi
 
 from app import create_app
+from cloudflare_session import CloudflareSessionInterface
 
 
 class CloudflareTemplateLoader(BaseLoader):
@@ -18,30 +17,6 @@ class CloudflareTemplateLoader(BaseLoader):
         if response.status != 200:
             raise TemplateNotFound(template)
         return run_sync(response.text()), path, lambda: True
-
-
-class CloudflareSessionInterface(SecureCookieSessionInterface):
-    def get_signing_serializer(self, app):
-        if not has_request_context():
-            return super().get_signing_serializer(app)
-        worker_env = request.environ.get("workers.env")
-        if worker_env is None:
-            return super().get_signing_serializer(app)
-        secret_key = getattr(worker_env, "SECRET_KEY", None)
-        if not secret_key:
-            raise RuntimeError(
-                "Set the Cloudflare Worker secret SECRET_KEY before serving requests."
-            )
-        keys = [str(secret_key), *app.config.get("SECRET_KEY_FALLBACKS", [])]
-        return URLSafeTimedSerializer(
-            keys,
-            salt=self.salt,
-            serializer=self.serializer,
-            signer_kwargs={
-                "key_derivation": self.key_derivation,
-                "digest_method": self.digest_method,
-            },
-        )
 
 
 app = create_app({"CLOUDFLARE_WORKER": True})
