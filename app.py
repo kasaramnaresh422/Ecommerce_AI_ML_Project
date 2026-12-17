@@ -29,26 +29,43 @@ class DatabaseIntegrityError(Exception):
 
 
 PRODUCTS = [
-    ("AeroTune Wireless Headphones", "Audio", 79.99, "Bluetooth headphones with active noise cancellation and a 30-hour battery.", 24),
-    ("PulseFit Smart Watch", "Wearables", 129.00, "Water-resistant fitness watch with heart-rate tracking, GPS, and sleep insights.", 18),
-    ("Nova Phone 128GB", "Electronics", 549.00, "Unlocked smartphone with an OLED display, fast charging, and a sharp camera.", 12),
-    ("Everyday Laptop 14", "Computers", 899.00, "Lightweight laptop for work and study with 16GB memory and all-day battery life.", 9),
-    ("Trailblazer Backpack", "Travel", 64.50, "Comfortable 28L travel backpack with a padded laptop sleeve and water-resistant fabric.", 30),
-    ("HydraSteel Bottle", "Lifestyle", 28.00, "Insulated stainless-steel water bottle that keeps drinks cold during workouts and hikes.", 42),
-    ("Luma Desk Lamp", "Home", 42.00, "Adjustable LED desk lamp with warm lighting, brightness control, and USB charging.", 20),
-    ("BrewMate Coffee Maker", "Home", 89.95, "Programmable drip coffee maker with a reusable filter and thermal carafe.", 14),
-    ("Focus Mechanical Keyboard", "Computers", 74.00, "Quiet mechanical keyboard with a compact layout, tactile keys, and USB-C.", 16),
-    ("SoundPod Mini Speaker", "Audio", 45.00, "Portable Bluetooth speaker with rich sound, a waterproof shell, and 12-hour playtime.", 25),
-    ("MoveWell Yoga Mat", "Fitness", 35.00, "Non-slip cushioned exercise mat for yoga, stretching, and home workouts.", 35),
-    ("SnapShot Digital Camera", "Electronics", 329.00, "Compact digital camera with image stabilization, a bright lens, and 4K video.", 8),
+    ("AeroTune Wireless Headphones", "Audio", 7367.08, "Bluetooth headphones with active noise cancellation and a 30-hour battery.", 24),
+    ("PulseFit Smart Watch", "Wearables", 11880.90, "Water-resistant fitness watch with heart-rate tracking, GPS, and sleep insights.", 18),
+    ("Nova Phone 128GB", "Electronics", 50562.90, "Unlocked smartphone with an OLED display, fast charging, and a sharp camera.", 12),
+    ("Everyday Laptop 14", "Computers", 82797.90, "Lightweight laptop for work and study with 16GB memory and all-day battery life.", 9),
+    ("Trailblazer Backpack", "Travel", 5940.45, "Comfortable 28L travel backpack with a padded laptop sleeve and water-resistant fabric.", 30),
+    ("HydraSteel Bottle", "Lifestyle", 2578.80, "Insulated stainless-steel water bottle that keeps drinks cold during workouts and hikes.", 42),
+    ("Luma Desk Lamp", "Home", 3868.20, "Adjustable LED desk lamp with warm lighting, brightness control, and USB charging.", 20),
+    ("BrewMate Coffee Maker", "Home", 8284.40, "Programmable drip coffee maker with a reusable filter and thermal carafe.", 14),
+    ("Focus Mechanical Keyboard", "Computers", 6815.40, "Quiet mechanical keyboard with a compact layout, tactile keys, and USB-C.", 16),
+    ("SoundPod Mini Speaker", "Audio", 4144.50, "Portable Bluetooth speaker with rich sound, a waterproof shell, and 12-hour playtime.", 25),
+    ("MoveWell Yoga Mat", "Fitness", 3223.50, "Non-slip cushioned exercise mat for yoga, stretching, and home workouts.", 35),
+    ("SnapShot Digital Camera", "Electronics", 30300.90, "Compact digital camera with image stabilization, a bright lens, and 4K video.", 8),
 ]
 
 SALES_HISTORY = [
-    ("2025-01", 18400), ("2025-02", 19100), ("2025-03", 20500),
-    ("2025-04", 19900), ("2025-05", 21800), ("2025-06", 22400),
-    ("2025-07", 23200), ("2025-08", 22900), ("2025-09", 24700),
-    ("2025-10", 26100), ("2025-11", 27900), ("2025-12", 29600),
+    ("2025-01", 1694640), ("2025-02", 1759110), ("2025-03", 1888050),
+    ("2025-04", 1832790), ("2025-05", 2007780), ("2025-06", 2063040),
+    ("2025-07", 2136720), ("2025-08", 2109090), ("2025-09", 2274870),
+    ("2025-10", 2403810), ("2025-11", 2569590), ("2025-12", 2726160),
 ]
+
+USD_TO_INR_RATE = 92.10
+CURRENCY_MIGRATION_VERSION = 1
+USD_SAMPLE_PRICES = (
+    79.99,
+    129.00,
+    549.00,
+    899.00,
+    64.50,
+    28.00,
+    42.00,
+    89.95,
+    74.00,
+    45.00,
+    35.00,
+    329.00,
+)
 
 SYNONYMS = {
     "wireless": ["bluetooth", "cordless"],
@@ -234,7 +251,7 @@ def create_app(test_config=None):
     def template_helpers():
         return {
             "current_user": get_current_user(),
-            "money": lambda value: f"${value:,.2f}",
+            "money": lambda value: f"₹{value:,.2f}",
             "csrf_token": csrf_token,
         }
 
@@ -344,11 +361,14 @@ def init_db(app):
         );
         """
     )
-    connection.executemany(
-        """INSERT OR IGNORE INTO products (name, category, price, description, stock)
-           VALUES (?, ?, ?, ?, ?)""",
-        PRODUCTS,
-    )
+    migrate_currency_to_inr(connection)
+    for product in PRODUCTS:
+        connection.execute(
+            """INSERT INTO products (name, category, price, description, stock)
+               SELECT ?, ?, ?, ?, ?
+               WHERE NOT EXISTS (SELECT 1 FROM products WHERE name = ?)""",
+            (*product, product[0]),
+        )
     connection.executemany(
         "INSERT OR IGNORE INTO sales_history (month, revenue) VALUES (?, ?)",
         SALES_HISTORY,
@@ -366,6 +386,32 @@ def init_db(app):
     )
     connection.commit()
     connection.close()
+
+
+def migrate_currency_to_inr(connection):
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version >= CURRENCY_MIGRATION_VERSION:
+        return
+
+    placeholders = ", ".join("?" for _price in USD_SAMPLE_PRICES)
+    connection.execute(
+        f"""UPDATE products SET price = ROUND(price * ?, 2)
+            WHERE price IN ({placeholders})""",
+        (USD_TO_INR_RATE, *USD_SAMPLE_PRICES),
+    )
+    connection.execute(
+        "UPDATE order_items SET unit_price = ROUND(unit_price * ?, 2)",
+        (USD_TO_INR_RATE,),
+    )
+    connection.execute(
+        "UPDATE orders SET total = ROUND(total * ?, 2)",
+        (USD_TO_INR_RATE,),
+    )
+    connection.execute(
+        "UPDATE sales_history SET revenue = ROUND(revenue * ?, 2)",
+        (USD_TO_INR_RATE,),
+    )
+    connection.execute(f"PRAGMA user_version = {CURRENCY_MIGRATION_VERSION}")
 
 
 def get_current_user():

@@ -12,6 +12,11 @@ A locally runnable Flask storefront with product discovery, a SQLite-backed cart
 - Product reviews classified as positive, neutral, or negative by a Multinomial Naive Bayes model trained on a small example corpus.
 - Sales trend forecast using least-squares linear regression over generated sample data.
 
+Sample product prices, order amounts, and revenue are shown in Indian rupees (INR).
+Existing dollar amounts were converted at USD 1 = INR 92.10 ([reference rate dated
+2026-12-16](https://api.frankfurter.dev/v1/2026-12-16?base=USD&symbols=INR));
+update the sample prices before using them for real transactions.
+
 ## Run locally
 
 Requires Python 3.10 or later.

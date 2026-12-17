@@ -113,11 +113,11 @@ class CloudflareDeploymentTests(unittest.TestCase):
         database = D1Database(binding, run_sync=lambda promise: promise)
         order_id = database.place_order(
             1,
-            79.99,
+            7367.08,
             "Demo Customer",
             "123 Sample Street",
             "2026-12-16 12:00",
-            [{"product": {"id": 1, "price": 79.99}, "quantity": 1}],
+            [{"product": {"id": 1, "price": 7367.08}, "quantity": 1}],
         )
         self.assertGreater(order_id, 0)
         self.assertEqual(len(binding.statements), 3)
@@ -137,18 +137,21 @@ class CloudflareDeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no longer available"):
             database.place_order(
                 1,
-                79.99,
+                7367.08,
                 "Demo Customer",
                 "123 Sample Street",
                 "2026-12-16 12:00",
-                [{"product": {"id": 1, "price": 79.99}, "quantity": 1}],
+                [{"product": {"id": 1, "price": 7367.08}, "quantity": 1}],
             )
 
     def test_d1_migration_creates_and_seeds_catalog(self):
-        migration = Path(__file__).resolve().parents[1] / "migrations" / "0001_init.sql"
+        migrations = sorted(
+            (Path(__file__).resolve().parents[1] / "migrations").glob("*.sql")
+        )
         with tempfile.TemporaryDirectory() as temp_dir:
             connection = sqlite3.connect(Path(temp_dir) / "migration.sqlite")
-            connection.executescript(migration.read_text(encoding="utf-8"))
+            for migration in migrations:
+                connection.executescript(migration.read_text(encoding="utf-8"))
             product_count = connection.execute(
                 "SELECT COUNT(*) FROM products"
             ).fetchone()[0]
@@ -157,6 +160,66 @@ class CloudflareDeploymentTests(unittest.TestCase):
             ).fetchone()[0]
             self.assertEqual(product_count, 12)
             self.assertEqual(sales_count, 12)
+            self.assertEqual(
+                connection.execute(
+                    "SELECT price FROM products WHERE id = 1"
+                ).fetchone()[0],
+                7367.08,
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT revenue FROM sales_history WHERE month = '2025-01'"
+                ).fetchone()[0],
+                1694640,
+            )
+            connection.close()
+
+    def test_local_currency_migration_converts_existing_amounts_once(self):
+        migration = Path(__file__).resolve().parents[1] / "migrations" / "0001_init.sql"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "legacy.sqlite"
+            connection = sqlite3.connect(database_path)
+            connection.executescript(migration.read_text(encoding="utf-8"))
+            connection.execute(
+                "INSERT INTO users (phone, password_hash) VALUES (?, ?)",
+                ("+15551234567", "test-hash"),
+            )
+            connection.execute(
+                """INSERT INTO orders
+                   (user_id, total, status, customer_name, delivery_address, created_at)
+                   VALUES (1, 79.99, 'Confirmed', 'Test', 'Address', '2026-12-17')"""
+            )
+            connection.execute(
+                """INSERT INTO order_items (order_id, product_id, quantity, unit_price)
+                   VALUES (1, 1, 1, 79.99)"""
+            )
+            connection.commit()
+            connection.close()
+
+            create_app({"DATABASE": str(database_path), "SECRET_KEY": "test-key"})
+            create_app({"DATABASE": str(database_path), "SECRET_KEY": "test-key"})
+
+            connection = sqlite3.connect(database_path)
+            self.assertEqual(
+                connection.execute("SELECT price FROM products WHERE id = 1").fetchone()[0],
+                7367.08,
+            )
+            self.assertEqual(
+                connection.execute("SELECT total FROM orders WHERE id = 1").fetchone()[0],
+                7367.08,
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT unit_price FROM order_items WHERE id = 1"
+                ).fetchone()[0],
+                7367.08,
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT revenue FROM sales_history WHERE month = '2025-01'"
+                ).fetchone()[0],
+                1694640,
+            )
             connection.close()
 
 

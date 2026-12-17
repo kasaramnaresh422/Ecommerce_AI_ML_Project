@@ -38,6 +38,8 @@ class EcommerceAppTests(unittest.TestCase):
     def test_homepage_and_related_term_search(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
+        self.assertIn("₹7,367.08".encode("utf-8"), response.data)
+        self.assertNotIn(b"$", response.data)
         results = self.client.get("/?q=wireless%20music")
         self.assertEqual(results.status_code, 200)
         self.assertIn(b"AeroTune Wireless Headphones", results.data)
